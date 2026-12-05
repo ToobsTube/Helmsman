@@ -16,13 +16,13 @@ Helmsman works on its own. It's also the companion to **DU Starmap Navigator**: 
 - **Radar:** collision warning on the HUD, and the autopilot stops short of anything in its path.
 - **AGG:** anti-grav controls, and autopilot trips that stay at the AGG height instead of landing.
 - **Fuel:** every tank read without links, with time left and bars per fuel type.
-- **Warp:** warp status on the HUD, and opt-in auto-warp to where the autopilot is going.
+- **Warp:** warp status on the HUD, and auto-warp (on by default, can be turned off) to where the autopilot is going.
 - **Altitude hold:** Alt+7 holds your height while you fly by hand (steering and throttle stay yours).
 - **Also:** safe cargo mass, rockets for heavy climbs, a Maneuver mode for docking, a fighter-style attitude HUD, and an optional emergency control unit (ECU) script.
 
 ## Install
 
-Download the files from the **Releases** page: `Helmsman_v1.0.3.txt`, `Helmsman_v1.0.3.conf` and (optional) `Helmsman_ECU.conf`.
+Download the files from the **Releases** page: `Helmsman_v1.0.4.txt`, `Helmsman_v1.0.4.conf` and (optional) `Helmsman_ECU.conf`.
 
 ### Option A: paste
 1. Link the **core unit** to the seat, cockpit or remote controller. Any slot, any order: the script finds each element by what it is. Optionally also link:
@@ -31,23 +31,23 @@ Download the files from the **Releases** page: `Helmsman_v1.0.3.txt`, `Helmsman_
    - a **telemeter pointing straight down** (sees ~100 m: much faster landings onto unknown ground and water)
    - the **anti-grav generator**, **radar(s)**, the **warp drive**
    - any **manual switch** for cabin automation
-2. Open `Helmsman_v1.0.3.txt`, copy everything, then right-click the seat → *Advanced* → *Paste Lua configuration from clipboard*.
+2. Open `Helmsman_v1.0.4.txt`, copy everything, then right-click the seat → *Advanced* → *Paste Lua configuration from clipboard*.
 
 ### Option B: autoconfigure
-1. Copy `Helmsman_v1.0.3.conf` to `...\Dual Universe\Game\data\lua\autoconf\custom\`.
-2. Right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman v1.0.3**.
+1. Copy `Helmsman_v1.0.4.conf` to `...\Dual Universe\Game\data\lua\autoconf\custom\`.
+2. Right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman v1.0.4**.
    - **Linked automatically:** core, anti-grav generator, vertical boosters, hovers, telemeter, warp drive.
    - **Link by hand afterwards** (only the ones you use): the databank shared with Navigator, radar(s), manual switch(es). Fuel tanks need no links.
 
 Either way, sit down and check the Lua console:
 
-`[HELM] Helmsman v1.0.3 (build …) | atlas=atlas (N bodies) | databank=Navigator HUD bank | antigrav=OK | ground sensors=1 | telemeter=pointing down | radars=1 | warp=OK`
+`[HELM] Helmsman v1.0.4 (build …) | atlas=atlas (N bodies) | databank=Navigator HUD bank | antigrav=OK | ground sensors=1 | telemeter=pointing down | radars=1 | warp=OK`
 
 Then type `help` in Lua chat for the commands.
 
 **Tip:** if pasting says "Lua script has no parameters", stop any other programming board that's running on the ship (Navigator, for example), paste again, then start it back up.
 
-The released files have their comments stripped to keep the paste small (about 195 KB). Your parameters and their descriptions are all still there.
+The released files have their comments stripped to keep the paste small (about 180 KB). Your parameters and their descriptions are all still there.
 
 ### Emergency control unit (optional)
 `Helmsman_ECU.conf` takes over when you leave the seat while flying: it hovers over ground or water, holds its spot under water, stops in space, and lands before the fuel runs out. Copy it to `...\autoconf\custom\`, then right-click the ECU → *Advanced* → *Run custom autoconfigure* → **Helmsman ECU**. Details in the [guide](GUIDE.md#emergency-control-unit-ecu).
@@ -75,15 +75,20 @@ Type `help` in Lua chat for every chat command. Common ones: `::pos{...}` (fly t
 
 ## Roadmap
 
-**Done since v1.0.3** (in testing):
-- Air arrival round the far side of a planet: in along the planet's edge at orbital speed, round toward the spot, then glide into the air and fly the rest in the air
+**New in v1.0.4:**
+- Air arrival round the far side of a planet: in along the planet's edge at orbital speed, round toward the spot, then glide into the air and fly the rest in the air (`PlanetArrival` = `air` or `atmo`)
+- Auto-warp is on by default
+- Heavy climbs: noses up and climbs out on thrust when the engines can lift it, instead of stalling
+- Lower stop point over moons, and better lining up and creeping onto the spot there
+- Steadier landings onto small or awkward spots (turns in place with the brakes held)
+- An `atlas.lua` in `autoconf\custom\` is used without changing `CustomAtlas`
+- ECU: `HoverHeight` 0 lands instead of hovering (still hovers over water)
 - PvP / safe zone row on the HUD, with a warning when you cross the line
 - `speed N` is kept after a relog
 - Take-off starts lining up 10 m off the ground
 
 **Next:**
 - A smoother stop in space over the spot (no turning round at the end)
-- A lower stop point over moons and planets without air
 
 **Later:**
 - Testing on M-core ships

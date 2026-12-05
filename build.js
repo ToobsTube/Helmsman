@@ -24,7 +24,7 @@
 const fs   = require('fs');
 const path = require('path');
 
-const VERSION = 'v1.0.3';
+const VERSION = 'v1.0.4';
 const NAME    = `Helmsman ${VERSION}`;
 const SRC     = path.join('src', 'flight.lua');
 const OUT_CONF = path.join('dist', `Helmsman_${VERSION}.conf`);
@@ -131,6 +131,22 @@ function stripLua(code) {
       i = end;
       continue;
     }
+    // Spaces next to punctuation go too ("x = f(a, b)" → "x=f(a,b)"):
+    // DU refuses a paste over its size limit (Carl, 1121: 211 KB failed).
+    // Never inside strings or --export lines (both copied above), and
+    // never where joining would make "[[" / "[=" (a long bracket).
+    if (c === ' ') {
+      let j = i;
+      while (code[j] === ' ') j++;
+      const prev = out[out.length - 1], next = code[j];
+      const P = '=(){}[],+*/<>~;:';
+      const joins = prev === '[' && (next === '[' || next === '=');
+      if (prev === undefined || prev === '\n' || next === '\n' || next === undefined
+          || ((P.includes(prev) || P.includes(next)) && !joins)) { i = j; continue; }
+      out += ' ';
+      i = j;
+      continue;
+    }
     out += c;
     i++;
   }
@@ -185,6 +201,42 @@ if (!/BUILD\s*=\s*"dev"/.test(lua)) throw new Error('BUILD = "dev" line missing 
 const FULL = process.argv.includes('--full');
 const handlers = parseHandlers(lua.replace(/BUILD(\s*)=(\s*)"dev"/, `BUILD$1=$2"${STAMP}"`));
 if (!FULL) for (const h of handlers) h.code = stripLua(h.code);
+// Short names for the two most-called library functions (~4 KB off the
+// paste, Carl 1122: keep well under DU's size limit). Code only — strings
+// and --export lines are left alone. Defined first thing in onStart; every
+// handler shares the same globals.
+if (!FULL) {
+  const ALIAS = [['string.format(', 'SF('], ['system.print(', 'SP(']];
+  const swapCode = (code) => code.split(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\[(=*)\[[\s\S]*?\]\2\]|--export[^\n]*)/)
+    .map((part, i) => {
+      if (i % 3 === 2 || part === undefined) return '';   // (inner "=" group: already inside the capture before it)
+      if (i % 3 === 1) return part;                       // string / long string / --export: keep
+      for (const [a, b] of ALIAS) part = part.split(a).join(b);
+      return part;
+    }).join('');
+  const start = handlers.find(h => h.slot === 'unit' && h.event === 'onStart');
+  if (!start) throw new Error('onStart handler missing (aliases need it)');
+  for (const h of handlers) h.code = swapCode(h.code);
+  // (after the --export lines, so DU's parameter list sees them as usual)
+  const ls = start.code.split('\n');
+  let at = 0;
+  ls.forEach((l, i) => { if (l.includes('--export')) at = i + 1; });
+  if (ls.slice(0, at).some(l => /\bS[FP]\(/.test(l))) throw new Error('SF/SP used before the alias line');
+  ls.splice(at, 0, 'SF,SP=string.format,system.print');
+  start.code = ls.join('\n');
+  // Shorter names (~22 KB off): a server dropped the 192k-char paste from
+  // seats overnight while the 174k one stayed (Carl 1124). Needs luaparse:
+  // `npm i luaparse` here, or the copy inside a global @wolfe-labs/du-luac.
+  let lp;
+  for (const p of ['luaparse', path.join(require('child_process').execSync('npm root -g').toString().trim(), '@wolfe-labs', 'du-luac', 'node_modules', 'luaparse')]) {
+    try { lp = require(p); break; } catch (e) { /* next */ }
+  }
+  if (!lp) throw new Error('luaparse not found: run "npm i luaparse" (or build with --full)');
+  const keep = [...start.code.matchAll(/^(\w+)\s*=.*--export/gm)].map(m => m[1]).concat(['Nav', 'VERSION', 'BUILD']);
+  const r = require('./rename-names.js')(lp, handlers.map(h => h.code), { globals: true, keep });
+  handlers.forEach((h, i) => { h.code = r.codes[i]; });
+  for (const h of handlers) lp.parse(h.code, { luaVersion: '5.3' });   // still valid Lua
+}
 console.log(`Build stamp ${STAMP}${FULL ? '  (full, with comments)' : '  (minified: comments stripped, --export kept)'}`);
 
 fs.mkdirSync('dist', { recursive: true });

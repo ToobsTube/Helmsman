@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -47,7 +47,7 @@ FlightHudScale = 0.75 --export: Size of the fighter-style HUD (1 = large, 0.75 =
 HideDUWidget = true --export: Hide DU's own seat panel (throttle, cruise/travel) — the HUD shows the same info
 HideBuildHelper = true --export: Hide DU's BUILD HELPER bar at the top of the screen while seated (comes back when you get up)
 CollisionWarn = true --export: Radar collision warning: a contact on or near your path shows on the HUD (red = too close to stop with brakes). Never flies the ship you're flying. Needs a linked radar
-AutoWarp      = false --export: Opt-in auto-warp. On: with a warp destination set on the map (scripts can't pick it) that is where the AP is going, the AP warps by itself when the drive reads READY, then carries on to the spot. Off = Helmsman never warps. Live: autowarp on/off
+AutoWarp      = true --export: Auto-warp (on by default). On: with a warp destination set on the map (scripts can't pick it) that is where the AP is going, the AP warps by itself when the drive reads READY, then carries on to the spot. Off = Helmsman never warps. Live: autowarp on/off
 CollisionStop = true --export: When the AUTOPILOT is flying toward a radar contact on its path, it stops short of it and hands back to you (Alt+1 carries on anyway). Manual flight is never taken over
 -- ── Flight feel (DU default values) ───────────────────────────────
 AutoLevel        = true  --export: Auto-level roll in atmosphere when you're not rolling
@@ -55,6 +55,9 @@ BurnProtect      = true  --export: Hand flying in atmosphere: engine push fades 
 HoverHeight      = 10    --export: Hover height in metres when you press G to lift off (hover engines / vertical boosters)
 AutoLand         = true  --export: Surface targets: after stopping above the spot, the AP descends straight down (through the atmosphere, under the burn speed) and lands. Off = it stops above and waits for G
 PlanetTrips      = "atmo" --export: Surface spot on the SAME planet (with an atmosphere) while you're on it or in its air: "atmo" = take off and fly there inside the atmosphere (any distance), "orbit" = climb out and use the space route / orbit hop, "auto" = atmo up to AtmoHopMax, orbit beyond
+PlanetArrival    = "space" --export: Landing on a planet WITH an atmosphere, arriving from space: "space" = stop above the atmosphere, then come straight down (default); "air" (or "atmo") = fly on into the air (under the burn speed) and stop over the spot at the cruise height, then come down. Live: "arrival air" / "arrival space"
+-- ("atmo" = "air": PlanetTrips uses "atmo", and Carl typed it here too, 1205)
+if tostring(PlanetArrival):lower():match("^atmo") then PlanetArrival = "air" end
 AtmoHopMax       = 100   --export: PlanetTrips "auto": furthest trip in km that stays in the atmosphere
 AtmoCruiseHeight = 3000  --export: Atmosphere trips: cruising altitude in metres above sea level. Raised automatically above the highest terrain / tallest allowed buildings, kept under the atmosphere top
 OrbitHop         = true  --export: Surface spot on the far side of the SAME planet with an atmosphere: fly a low orbit round the planet (orbital speed, mostly coasting) instead of the corner route. Moons and airless bodies always use the normal route at full speed
@@ -220,6 +223,9 @@ function DbGetPilot(key)
   return v
 end
 LandSafety = clamp(persisted("sf_landsafety", LandSafety, 0.3), 0.1, 1)
+-- (`speed N` is saved too, so it survives a relog — Carl, 1122: it went
+-- back to the ship max after sitting down again. No new parameter.)
+MaxCruiseSpeed = persisted("sf_cruise", MaxCruiseSpeed, 0)
 local function persistedBool(key, v, default)
   if v ~= default then DbSetNum(key, v and 1 or 0) return v end
   local n = DbGetNum(key)
@@ -612,7 +618,7 @@ function LandingReport(warnOnly)
   if not Thrust then SurveyThrust() end
   local spare = LandSpare(glen, construct.getMass())
   if spare < 1.5 then
-    system.print(string.format("[HELM] !! Landing: brakes + hovers can barely hold this ship here (%.1f m/s² spare) — landings will be very slow. Land by hand with care, or lighten the cargo", mmax(spare, 0)))
+    system.print(string.format("[HELM] !! Landing: brakes + hovers barely hold this ship (%.1f m/s² spare) — slow landings. Land with care or lighten it", mmax(spare, 0)))
     return
   end
   if warnOnly then return end
@@ -766,8 +772,10 @@ AtlasName = nil
 do
   local want = tostring(CustomAtlas or ""):gsub("\\", "/"):gsub("%.lua$", ""):match("^%s*(.-)%s*$")
   local tries = {}
-  if want ~= "" and want ~= "atlas" then tries = { "autoconf/custom/"..want, want } end
-  tries[#tries+1] = "atlas"
+  -- (default "atlas": autoconf/custom/atlas.lua first too, like Navigator — Carl 1205)
+  if want == "" then want = "atlas" end
+  tries = { "autoconf/custom/"..want, want }
+  if want ~= "atlas" then tries[3] = "atlas" end
   for _, n in ipairs(tries) do
     local ok, res = pcall(require, n)
     if ok and type(res) == "table" then Atlas, AtlasName = res, n break end
@@ -899,6 +907,48 @@ function ReadFuel()
   -- Biggest tanks first, so the HUD bars read left → right by size.
   for _, s in pairs(sums) do table.sort(s.tanks, function(a, b) return a.m > b.m end) end
   Fuel = sums
+end
+
+-- Fuel NAME (e.g. Kergon-X1): only a tank LINKED to the seat can say what
+-- it holds, and only after it's been asked for a fresh content list
+-- (updateContent; DU allows one every ~25 s, the list comes a few seconds
+-- later). Optional: link one tank per fuel type to see it on the HUD
+-- (Carl, 1121 — "holds: Kergon-X1 fuel"). Levels still come from the core.
+LinkedTanks, FuelName = {}, {}
+function ScanLinkedTanks()
+  LinkedTanks = {}
+  local S = { slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8, slot9, slot10,
+    slot11, slot12, slot13, slot14, slot15, slot16, slot17, slot18, slot19, slot20,
+    slot21, slot22, slot23, slot24, slot25 }
+  for i = 1, 25 do
+    local e = S[i]
+    local cl = classOf(e)
+    if cl:find("fuelcontainer") and type(e.getContent) == "function" then
+      local kind = cl:find("rocket") and "rocket" or cl:find("space") and "space" or cl:find("atmo") and "atmo"
+      if kind then LinkedTanks[#LinkedTanks+1] = { e = e, kind = kind, ask = 0, look = 0 } end
+    end
+  end
+end
+function FuelNameTick()
+  local t0 = now()
+  for _, t in ipairs(LinkedTanks) do
+    if t0 >= t.look then
+      t.look = t0 + 3
+      local ok, c = pcall(t.e.getContent)
+      if ok and type(c) == "table" and c[1] then
+        local okI, item = pcall(system.getItem, c[1].id or 0)
+        local nm = okI and type(item) == "table" and tostring(item.displayName or item.name or "") or ""
+        nm = nm:gsub("%s+[Ff]uel$", "")
+        if nm ~= "" then FuelName[t.kind] = nm end
+        t.look = t0 + 30
+      end
+    end
+    if t0 >= t.ask then
+      local ok, cd = pcall(t.e.updateContent)
+      t.ask = t0 + mmax((ok and tonumber(cd)) or 0, 30) + 1
+      t.look = mmin(t.look, t0 + 3)
+    end
+  end
 end
 
 -- "fuelinfo": every tank with litres / capacity / %, to compare with what
@@ -1307,8 +1357,10 @@ function ReadWarp()
 end
 function IsWarping() return Warp.status == 3 or Warp.status == 4 end
 
--- ── Auto-warp (opt-in: "autowarp on", for this session) ─────────────
--- Carl's rule stands — Helmsman never warps unless asked. With it on, and
+-- ── Auto-warp (on by default since 1204; "autowarp off" for the session) ──
+-- Was opt-in; Carl, 2026-12-04: a pilot couldn't work out how to warp, so
+-- it's on by default — setting the warp destination on the map is still
+-- the player's choice, and nothing warps without it. With it on, and
 -- a warp destination set on the map (scripts can't choose it) that is
 -- where the AP is going, the AP warps as soon as the drive says READY,
 -- and after the jump carries on to the spot (the existing warp resume).
@@ -1869,6 +1921,8 @@ function SetTarget(name, posStr, hdg)
   name = (name and name:match("^%s*(.-)%s*$")) or ""
   AP.target, AP.posStr, AP.note = p, posStr:match("::pos%b{}"), note
   AP.surface, AP.surfB, AP.descentR, AP.descent = B ~= nil, B, descentR, false
+  AP.insert = nil
+  AP.airLeg, AP.holdPt, AP.airCap, AP.airE, AP.airNo, AP.airWait = nil, nil, nil, nil, nil, nil   -- "air" arrival: switched to an in-air stop point (AirArrivalCheck)
   AP.spot = spot                    -- the surface spot itself (AP.target is the point above it)
   AP.hdg = B and hdg or nil         -- parking heading (surface spots only)
   AP.parkTurn = nil
@@ -1921,6 +1975,10 @@ end
 function APEngage(allowTakeoff)
   if not AP.target then Msg("No target — paste a ::pos{...} into Lua chat") return false end
   AltHoldOff("autopilot engaged")
+  -- (an "air" arrival stopped part way: plan from the normal hold point
+  -- again — the in-air point sits inside the planet's no-route band)
+  if AP.airLeg and AP.holdPt then AP.target, AP.airLeg, AP.airE = AP.holdPt, nil, nil end
+  if AP.insert and AP.holdPt then AP.target, AP.insert = AP.holdPt, nil end
   AP.descent, AP.takeoff, AP.orbit, AP.parkTurn = false, nil, nil, nil
   local pos = vec3(construct.getWorldPosition())
   -- AGG trip? Only from inside the same planet's atmosphere (a trip from
@@ -1998,6 +2056,35 @@ function APEngage(allowTakeoff)
   end
   local legs, err = plan(pos, AP.target, 0)
   if not legs then Msg(err) return false end
+  -- No air (moons): stop lower than the 10 km routing margin — 2 km over
+  -- the highest ground (500 m over the descent's end if higher), or the
+  -- lowest point, in 500 m steps, the last stretch reaches clear of the
+  -- ground. Less to come down (roadmap). Air planets keep their arrivals.
+  do
+    local B = AP.surfB
+    if B and AP.descentR and not AP.agg and (B.atm or 0) <= 0 then
+      local from = legs[#legs - 1] or pos
+      local R0 = (AP.target - B.c):len()
+      local Rtry = mmax(B.top + 2000, AP.descentR + 500)
+      while Rtry < R0 - 1000 do
+        local low = B.c + norm(AP.target - B.c) * Rtry
+        if SegmentClear(from, low) then
+          legs[#legs], AP.target = low, low
+          Msg(string.format("No air on %s: stopping %s up over the spot, not %s", B.name, FormatDist(Rtry - B.r), FormatDist(R0 - B.r)))
+          break
+        end
+        Rtry = Rtry + 500
+      end
+    end
+  end
+  -- Air arrival, spot round the far side: in along the planet's edge
+  -- instead of the corners (AirInsertPlan).
+  local insI, insR = AirInsertPlan(pos)
+  if insI then
+    AP.holdPt, AP.target = AP.target, insI
+    AP.insert = { R = insR, v = msqrt(AP.surfB.gm / insR) }
+    legs = { insI }
+  end
   AP.legs, AP.leg = legs, 1
   AP.bk = { time = 0, bands = {} }
   AP.minRemaining, AP.approachDir, AP.aimOff, AP.latFix, AP.maxPast = nil, nil, vec3(), false, nil
@@ -2013,8 +2100,20 @@ function APEngage(allowTakeoff)
   AP.active, AP.phase = true, "ALIGN"
   ParkBrake = false
   Nav.axisCommandManager:resetCommand(axisCommandId.longitudinal)
+  -- (name the bodies the corners go round: it said "3 planets" for three
+  -- corners round Alioth alone, Moon 1 → Alioth — Carl, 1121)
+  local via, seen = {}, {}
+  for i = 1, #legs - 1 do
+    local Bq = NearestBody(legs[i])
+    if Bq and not seen[Bq] then seen[Bq] = true; via[#via+1] = Bq.name end
+  end
+  if AP.insert then
+    Msg(string.format("AP engaged → %s  %s  (air arrival: in along %s's edge, round toward the spot, then gliding in)",
+      AP.name, FormatDist(total), AP.surfB.name))
+    return true
+  end
   Msg("AP engaged → "..AP.name.."  "..FormatDist(total)..
-      (#legs > 1 and ("  (routing around "..(#legs-1).." planet"..(#legs > 2 and "s" or "")..")") or ""))
+      (#legs > 1 and ("  (round "..table.concat(via, ", ")..", "..(#legs-1).." corner"..(#legs > 2 and "s" or "")..")") or ""))
   return true
 end
 
@@ -2023,6 +2122,7 @@ function APDisengage(reason)
   BrakeLearnSave()
   AP.active, AP.phase, AP.accel, AP.brake, AP.angVel = false, "OFF", 0, 0, vec3()
   AP.descent, AP.takeoff, AP.orbit, AP.parkTurn = false, nil, nil, nil
+  if AP.insert and AP.holdPt then AP.target, AP.insert = AP.holdPt, nil end   -- (back to the real target)
   if RocketByAP then SetRockets(false) end
   Nav.axisCommandManager:resetCommand(axisCommandId.longitudinal)
   if reason then Msg("AP off — "..reason) end
@@ -2152,11 +2252,19 @@ end
 -- 2026-11-13: tried 90% and got a little burn, so it's back to 85%: the
 -- margin is needed for banked turns).
 BURN_FRAC = 0.85
+LastBurnMS = nil
 function BurnCap()
   local ok, v = pcall(construct.getFrictionBurnSpeed)
-  if ok and type(v) == "number" and v > 10 then return v * BURN_FRAC end
+  if ok and type(v) == "number" and v > 10 then
+    if (unit.getAtmosphereDensity() or 0) > 0.0001 then LastBurnMS = v end
+    return v * BURN_FRAC
+  end
   return 250                                   -- ~900 km/h if DU won't say
 end
+-- Burn-speed cap to plan an air ENTRY with while still in space (DU's
+-- figure there may not be the air one): the last one read in the air,
+-- else ~1,200 km/h (what this server's burn speed reads at the air top).
+function BurnCapEntry() return (LastBurnMS or 1200 / 3.6) * BURN_FRAC end
 -- Leaving the atmosphere: under 2% air the speed cap only slows the way
 -- out while the atmo engines fade and the space engines warm up (Carl:
 -- burn protection has to stop at 1-2% air). Only while CLIMBING — coming
@@ -2337,12 +2445,49 @@ function APDescentStep(pos, vel, fwd, up, mass)
   end
   -- Short drops: near the bottom, hold the fall until we're over the spot
   -- (a 1 km hop has only ~50 m of drop; the creep across hadn't finished).
-  local offNow = (rel - norm(AP.target - B.c) * rel:dot(norm(AP.target - B.c))):len()
+  -- Parking heading: the ship turns round its centre of mass, so the
+  -- point the spot is measured from swings round with the turn (a long
+  -- ship landed 16-20 m off after turning to face 244° — Carl, Starduster;
+  -- "the turn isn't allowing for where the ship turns"). Steer where that
+  -- point WILL be once facing the heading, level: the centre of mass minus
+  -- its offset turned to the final facing. Turning then moves nothing.
+  local hv = AP.hdg and HeadingVec(AP.hdg, -dn)
+  local relS = rel
+  local cmW = hv and ComWorld()
+  if cmW then
+    local cm = cmW - pos
+    local rgt = vec3(construct.getWorldOrientationRight())
+    local lx, ly, lz = cm:dot(rgt), cm:dot(fwd), cm:dot(up)
+    local fF, uF = hv, -dn
+    relS = cmW - (fF:cross(uF) * lx + fF * ly + uF * lz) - B.c
+  end
+  local offNow = (relS - norm(AP.target - B.c) * relS:dot(norm(AP.target - B.c))):len()
   -- Final stretch (Carl: "get it closer to the mark — SAGA did a great job
   -- of that"): with a spot height we can trust and hovers/boosters to see
   -- the ground, the position hold doesn't stop at DescentHeight — it goes
   -- on, slowly, until the ground is in sensor range. The plain landing
   -- below it has no position hold (drifted ~11 m in 100 m, build 2231).
+  -- Creep across stuck (Carl, SW Factory 1204: held 4-6 m off at hover
+  -- height over a roof, brakes ~57%, rocking, never landed): no closer
+  -- by 0.5 m in 10 s and within 15 m -> land where it is.
+  local DG = AP.descentHold or {}
+  AP.descentHold = DG
+  if goal <= 15 and offNow > 2.5 and not DG.offOk then
+    -- (not while turning: the 148° turn to face the spot used up the 10 s — Carl, 1204-2028)
+    if not DG.bestOff or offNow < DG.bestOff - 0.5 or DG.turning then DG.bestOff, DG.bestT = offNow, now() end
+    -- First try the engines: parking heading + air = tilt only, no turning
+    -- or pushing, and ~1.5° of tilt under the brakes moved nothing (Carl:
+    -- "why not a small amount of throttle?"). So after 5 s: turn to face
+    -- the spot, push, face the heading again once over it.
+    if now() - DG.bestT > 5 and not DG.noTilt then
+      DG.noTilt, DG.bestT = true, now()
+      Msg("Tilt not moving it — turning to push across")
+    elseif now() - DG.bestT > 10 and offNow < 15 then
+      DG.offOk = true
+      Msg(string.format("Can't creep any closer — landing here, %.1f m off the mark", offNow))
+    end
+  end
+  local offH = DG.offOk and 0 or offNow
   local final = #GroundEngines > 0 and goal <= 5 and not aggD
   if final then
     local gR = mmax(GroundRangeSeen or 15, 10)
@@ -2367,20 +2512,22 @@ function APDescentStep(pos, vel, fwd, up, mass)
                  or (#Telemeters > 0 and " (telemeter linked, but not seen pointing down yet)" or "")))
       end
     end
-    if offNow > 4 then vmax = 0 elseif offNow > 2 then vmax = mmin(vmax, 1.5) end
+    -- (slow-down from 3 m, not 2: the steering only switches on past 2.5 m,
+    -- so 2-2.5 m off it crawled at 1.5 m/s with nothing fixing the offset
+    -- — Carl, Alioth Moon 1, 1121: 6 km/h from 485 m up.)
+    if offH > 4 then vmax = 0 elseif offH > 3 then vmax = mmin(vmax, 1.5) end
   else
-    if offNow > 3 and goal < 150 then vmax = mmin(vmax, 2) end
+    if offH > 3 and goal < 150 then vmax = mmin(vmax, 2) end
     -- Still well off the line: fall no faster than the creep across can
     -- keep up with (~3 m/s), so it's over the spot before it's down low.
-    if offNow > 5 then vmax = mmin(vmax, mmax(goal / (offNow / 3), 3)) end
-    if offNow > 4 and goal < 15 then vmax = 0 end          -- not over it yet: hold, don't hand over
+    if offH > 5 then vmax = mmin(vmax, mmax(goal / (offH / 3), 3)) end
+    if offH > 4 and goal < 15 then vmax = 0 end          -- not over it yet: hold, don't hand over
   end
   -- Parking heading: held all the way down (so it's done turning high
   -- up, clear of buildings — Carl), and nothing below DescentHeight until
   -- it faces it. Gives up after 60 s rather than hang there.
   local D0 = AP.descentHold or {}
   AP.descentHold = D0
-  local hv = AP.hdg and HeadingVec(AP.hdg, -dn)
   local yawH = 0
   if hv then
     local flH = fwd + dn * fwd:dot(dn)
@@ -2391,7 +2538,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
   end
   local hdgOk = not hv or mabs(yawH) < math.rad(3)
   if hv and not hdgOk and goal <= 5 then
-    D0.hdgT0 = D0.hdgT0 or now()
+    D0.hdgT0 = D0.steer and now() or D0.hdgT0 or now()   -- (the 60 s only counts once over the spot)
     vmax = 0
     if not D0.hdgMsg then D0.hdgMsg = true; Msg(string.format("Turning to face %.0f° before going lower", AP.hdg)) end
     if now() - D0.hdgT0 > 60 then
@@ -2414,7 +2561,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- and gives the main engines small pushes (level nose = push along the
   -- ground); brakes take anything faster than wanted, in any direction.
   local spotDir = norm(AP.target - B.c)
-  local off = rel - spotDir * rel:dot(spotDir)        -- sideways from the down line
+  local off = relS - spotDir * relS:dot(spotDir)      -- sideways from the down line (where it'll be facing the heading)
   local offLen = off:len()
   local vH = vel - dn * vDown
   local aH = 2                                        -- gentle sideways push, ~0.2 g
@@ -2433,7 +2580,26 @@ function APDescentStep(pos, vel, fwd, up, mass)
   local D = AP.descentHold or {}
   AP.descentHold = D
   -- (final stretch: tighter, it's slow by then)
-  if offLen > (final and 2.5 or 5) then D.steer = true elseif offLen < (final and 1 or 2) then D.steer = false end
+  -- Parking heading, no belly tilt: steering turns it to face the spot and
+  -- the heading turns it back. Once over the spot and turning for the
+  -- heading, only steer again if it drifts well off (the brakes hold the
+  -- slide meanwhile) — at 2.5 m it rocked between the two for good
+  -- (Carl, Starduster, 1813).
+  -- (and "over it" from 2.5 m: steering with no tilt turns the heading
+  -- off, and 1-2.5 m off it neither turned nor pushed — sat 27° off 244°
+  -- until the 60 s give-up. Carl, Starduster, 1123-0547)
+  -- No air (moons, space): the belly tilt can't push, so steering is
+  -- turning to face the spot + engine pushes — treat it as "no tilt".
+  -- (Carl, Moon 1, 1125: 5 m off, "going down super slow and not over the
+  -- point and not trying to push": no turn allowed inside 8 m, no tilt.)
+  local noTiltNow = D.noTilt or (unit.getAtmosphereDensity() or 0) < 0.1
+  local hn = hv and noTiltNow
+  local onAt = hn and (D.hdgHold and (final and 4 or 8) or (final and 3.5 or 5)) or (final and 2.5 or 5)
+  -- (final: "over it" only within 1 m — at 2.5 m it stopped pushing and
+  -- coasted 0.3 m/s right across the mark to 4 m the other side, 1204-2028)
+  local offAt = final and 1 or (hn and 2.5 or 2)
+  if offLen > onAt then D.steer = true elseif offLen < offAt then D.steer = false end
+  if hv and noTiltNow and not D.steer then D.hdgHold = true end
   local excess = vH - vHdes
   -- Brakes act on the WHOLE velocity: braking a 0.5 m/s slide while
   -- falling 22 m/s mostly brakes the fall, and the drop crawled down from
@@ -2445,13 +2611,15 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- 0.7 m/s slide, which held the fall under 8 m/s, which kept it braking
   -- — 9 km down at 25 km/h, brakes 37% (Carl, 1120 on Haven). And a slide
   -- only counts as a real share of the motion from 2 m/s.
-  local sideBrake = vmax < 8 or vH:len() > mmax(vDown * 0.3, 2)
+  -- (final + barely falling: brake the slide too — spot below a roof let
+  -- vmax read high, so a 0.3 m/s coast got no brakes at all, 1204-2028)
+  local sideBrake = vmax < 8 or (final and vDown < 2) or vH:len() > mmax(vDown * 0.3, 2)
   if not sideBrake then
     -- (no slide braking while falling fast)
   elseif not D.steer then
     -- Over the spot: stop any leftover slide (coasting past at ~2.5 m/s
     -- made it turn right round to come back — sim).
-    if vH:len() > 0.3 then brake = mmax(brake, clamp(vH:len() / 2, 0.1, 1)) end
+    if vH:len() > (final and 0.1 or 0.3) then brake = mmax(brake, clamp(vH:len() / 2, final and 0.2 or 0.1, 1)) end
   elseif excess:len() > 0.4 and excess:dot(vH) > 0 then
     brake = mmax(brake, clamp((excess:len() - 0.2) / 3, 0, 1))
   end
@@ -2485,7 +2653,11 @@ function APDescentStep(pos, vel, fwd, up, mass)
       Msg("Belly tilt isn't bringing it closer — flying the rest nose-level")
     end
   end
-  if D.steer and not D.noTilt and airOk and e:len() > 0.3 and vDown > 1 then
+  -- (final stretch: also while held still — the hovers push along the
+  -- tilted up, so the tilt moves it without falling. "Not over it yet"
+  -- holds the fall at 0 there, so needing a fall left it hovering 7 m off
+  -- with no tilt — Carl, Starduster, 1122-2138)
+  if D.steer and not D.noTilt and airOk and e:len() > 0.3 and (vDown > 1 or final) then
     -- Less tilt close to the mark (3° + 0.3° per metre off, so ~6° at
     -- 10 m, the full 20° only from ~57 m), and half as much while the
     -- brakes are on: braking makes a small tilt move the line a lot
@@ -2511,6 +2683,11 @@ function APDescentStep(pos, vel, fwd, up, mass)
     local fl = norm(fwd - upW * fwd:dot(upW))
     local th = norm(-off)
     local yawErr = math.atan(fl:cross(th):dot(upW), fl:dot(th))
+    -- (spot right behind: ±180° flipped sign tick to tick and it yawed
+    -- left-right for good — keep turning the way it started. Alioth 1205)
+    if D.turning and D.yawE and mabs(yawErr) > math.rad(150) and (yawErr > 0) ~= (D.yawE > 0) then
+      yawErr = yawErr + (D.yawE > 0 and 2 or -2) * math.pi
+    end
     -- Line up on the spot FIRST (turn when > 15° off, until within 3°),
     -- then push only when nearly straight on (< 8°). Pushing while 25° off
     -- made it drift sideways, and close to the spot that sideways offset
@@ -2523,10 +2700,18 @@ function APDescentStep(pos, vel, fwd, up, mass)
     -- (parking heading set: no turning to face the spot — the belly tilt
     -- and brakes move it across; only if the tilt doesn't work does it
     -- turn for the spot, and faces the heading again once over it)
-    if hv and not D.noTilt then D.turning = false
-    elseif mabs(yawErr) > math.rad(15) and offLen > (final and 2.5 or 8) then D.turning = true
+    if hv and not noTiltNow then D.turning = false
+    -- (held still because it isn't over the spot yet: turn for it from
+    -- 2.5 m too — 4-8 m off with no tilt it could neither turn nor push,
+    -- and sat there until the heading gave up after 60 s. Carl, Starduster)
+    -- (final: turn from 8°, not 15° — pushes only fire within 8°, so 8-15°
+    -- off it did neither: sat 10 m off facing 9° away on Moon 1, Carl 1205)
+    -- (no air too: pushing is its only way across — sat 5.8 m off at 9° for 60 m of drop, Moon 1 1205)
+    elseif mabs(yawErr) > math.rad((final or noTiltNow) and 8 or 15) and offLen > ((final or vmax == 0 or noTiltNow) and 2.5 or 8) then D.turning = true
     elseif mabs(yawErr) < math.rad(3) then D.turning = false end
-    if D.turning then AP.angVel = AP.angVel + upW * YawRate(yawErr, upW, 0.6, 0.15) end
+    -- (final: up to ~14°/s, was 8.6 — 148° took 25 s each way; YawAcc still caps it to what it can stop from)
+    if D.turning then AP.angVel = AP.angVel + upW * YawRate(yawErr, upW, 0.6, final and 0.25 or 0.15) end
+    D.yawE = yawErr
     -- small pushes only, and none once nearly at the wanted speed (the
     -- engines keep pushing for a moment after being told to stop)
     if mabs(yawErr) < math.rad(8) then
@@ -2542,8 +2727,8 @@ function APDescentStep(pos, vel, fwd, up, mass)
       end
     end
   end
-  if hv and not (D.steer and D.noTilt) then
-    AP.angVel = AP.angVel + (-dn) * YawRate(yawH, -dn, 0.6, 0.15)
+  if hv and not (D.steer and noTiltNow) then
+    AP.angVel = AP.angVel + (-dn) * YawRate(yawH, -dn, 0.6, final and 0.25 or 0.15)
   end
   -- Down push (Carl: "add up facing engines to help descend"): high up the
   -- fall starts slow and only gravity speeds it up. Engines facing up push
@@ -2561,7 +2746,18 @@ function APDescentStep(pos, vel, fwd, up, mass)
     end
   end
   AP.vAccel = vAcc
+  -- Turning in place at the bottom (to face the spot, or the heading once
+  -- over it): full brakes — they don't stop rotation in DU, but they hold
+  -- it where it is (Carl, 1204). The heading itself is turned for all the
+  -- way down, so bigger ships don't burn fuel hovering while they turn.
+  if final and (D.turning or (hv and not hdgOk and not D.steer)) then brake = 1 end
   AP.brake, AP.accel, AP.phase = brake, accel, "DESCENT"
+  -- (airlog, bottom 200 m: is it sliding? — Carl, 1204: "like it's slippery")
+  local cl = offLen > 0.1 and -vH:dot(off) / offLen or 0
+  AP.dLog = goal <= 200 and string.format("DOWN %s · %.1f m off · closing %.1f slide %.1f m/s · spot %+.0f° hdg %+.0f° · %s · push %.1f brake %.0f%% · spin %.0f°/s",
+    FormatDist(goal), offNow, cl, (vH + off * (cl / mmax(offLen, 0.1))):len(), math.deg(D.steer and D.yawE or 0), math.deg(yawH),
+    D.steer and (D.turning and "TURN" or (D.noTilt or noTiltNow) and "push" or "tilt") or "over",
+    accel, brake * 100, math.deg(vec3(construct.getWorldAngularVelocity()):dot(upW)))
   AP.alignErr = math.deg(mabs(pitchAng))
   -- Hand over to the landing: fast part done (and slowed), or the ground
   -- engines can already see the ground (spot higher than we thought).
@@ -2589,11 +2785,14 @@ function APDescentStep(pos, vel, fwd, up, mass)
   if final then
     -- over the spot (or the ground is close anyway), or far below the
     -- spot height we were given (it was wrong): the landing takes over
-    handOver = (seesGround and (offNow <= 2.5 or GroundDist < 6)) or (AP.spotR and rel:len() < AP.spotR - 30)
+    handOver = (seesGround and (offH <= 2.5 or GroundDist < 6)) or (AP.spotR and rel:len() < AP.spotR - 30)
     -- Sat down already (Thades map pick, 1115-0636: on its gear 3 m off
     -- the mark, hover reading 6+ m, so it held there in DESCENT): seeing
     -- the ground and not moving for 3 s → the landing takes over.
-    if seesGround and vel:len() < 0.5 then
+    -- (only when really down, or over the mark: hovering still 10 m off it
+    -- — held there by the "not over it yet" rule, turning to creep across
+    -- — counted as "sat down" and landed 10 m off. Carl, Moon 1, 1122.)
+    if seesGround and vel:len() < 0.5 and (offH <= 4 or GroundDist < 6) then
       D0.restT = D0.restT or now()
       if now() - D0.restT > 3 then handOver = true end
     else
@@ -2703,7 +2902,7 @@ function StartTakeoff()
   else
   Msg("Take-off → "..AP.name..
       (T.atmo and string.format(" (in the atmosphere, cruising at %.0f m)", T.cruiseR - T.B.r)
-        or (T.whyOut and (" (via space: "..T.whyOut..")")) or "")..
+        or (T.whyOut and (" (via space, "..T.whyOut..")")) or "")..
       " — brake to stop")
   end
   return true
@@ -2727,8 +2926,7 @@ function AtmoHopWanted(pos, B)
   local S = AP.surfB
   if not (S and B and S == B and (B.atm or 0) > 0 and AP.descentR) then
     local why
-    if S and B and S ~= B then why = string.format("the spot is on %s (system %s, id %s), not %s (system %s, id %s) we're on",
-      S.name, tostring(S.sys), tostring(S.id), B.name, tostring(B.sys), tostring(B.id))
+    if S and B and S ~= B then why = "it's on "..S.name   -- (atlas ids dropped: Carl, 1121 — too long; `planets` in chat still shows them)
     elseif B and (B.atm or 0) <= 0 then why = B.name.." has no atmosphere in the atlas"
     elseif S and not AP.descentR then why = "no landing spot (planet centre picked)" end
     return false, why
@@ -2823,6 +3021,26 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
   end
   local h = dT - upW * dT:dot(upW)
   h = h:len() > 0.01 and norm(h) or fl
+  -- Destination high in the sky (> ~30° up, e.g. a moon): its level
+  -- direction is small and swings round as we pass under it — the climb
+  -- turned 180° at high altitude, a weak ship lost its speed and crashed
+  -- (Carl, 1125, Alioth → Moon 1 with zero talents + package). Never turn
+  -- more than 60° off the way we're flying for it: climb on, the space
+  -- trip points at it once we're out.
+  -- (Then LOCKED for the rest of the climb, flown as a straight line
+  -- round the planet: following it within 60° still circled under a
+  -- point straight above — a slow climb can't spiral out of the air,
+  -- Carl 1125. Once out, the space trip turns for it.)
+  if T.phase == "CLIMB" and not T.atmo then
+    if not T.hiN and dT:dot(upW) > 0.5 then
+      local c = upW:cross(h:dot(fl) > 0.5 and h or fl)
+      if c:len() > 0.01 then T.hiN = norm(c) end
+    end
+    if T.hiN then
+      local hl = T.hiN:cross(upW)
+      if hl:len() > 0.01 then h = norm(hl) end
+    end
+  end
 
   local twr = MaxThrustN / mmax(mass * glen, 1)
   local climbMax = math.rad(clamp(15 + (twr - 1) * 30, 10, clamp(tonumber(MaxClimbAngle) or 45, 10, 60)))
@@ -2923,7 +3141,13 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- (25 m, was 60: the descent's sideways creep is slow, and from 50 m
     -- short a 418 m drop ended at hover height still short, then moved
     -- across low — Carl, 1114-2129, Market 7)
-    if (canDesc and longDrop and s <= 25 and mabs(vF) < vBrk + 1 and vSide < 3) or (s <= 8 and vH:len() < 1.5) then
+    -- (or stalled short and sinking: the fall-guard brakes took the last
+    -- forward speed and it hung 82 m short, sinking 26 m/s from 2 km —
+    -- Carl, Starduster, 1123. Pushing on against the brakes only wastes
+    -- fuel (they act on ALL the motion), so let the descent take it from
+    -- here: it moves over onto the spot while the brakes hold the fall.)
+    local stalled = canDesc and longDrop and s <= 150 and mabs(vF) < 3 and vUp < -10
+    if (canDesc and longDrop and s <= 25 and mabs(vF) < vBrk + 1 and vSide < 3) or stalled or (s <= 8 and vH:len() < 1.5) then
       -- Over the spot: straight down (fast descent if we're high enough),
       -- else the normal landing.
       local name = AP.name
@@ -3004,7 +3228,7 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     elseif T.phase == "SLOWING" and vF < vB * 1.1 + 1 and not slide then
       -- (not while still sliding/moving away: it flipped SLOWING↔CLIMB
       -- every frame at 45 km/h going the wrong way — sim)
-      T.phase = (r < (T.holdR or T.cruiseR) - 150 and s > 2000) and "CLIMB" or "CRUISE"
+      T.phase = (r < (T.holdR or T.cruiseR) - 150 and s > 2000 and not T.fromAir) and "CLIMB" or "CRUISE"
     elseif T.phase == "CLIMB" and (r >= (T.holdR or T.cruiseR) - 150 or vF >= vB - 5
         -- (the nose comes down at ~3°/s and we keep climbing meanwhile:
         -- a steep climb overshot the cruise height by 1.2-1.4 km in the
@@ -3061,7 +3285,10 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- a ship that can't reach its hover height can't clear hilly ground,
     -- and not every take-off is from a pad). "Can't" = stopped rising
     -- below it for 2 s, or still not there after 12 s.
-    if (gd >= HoverHeight - 1.5 and mabs(vUpL) < 0.5) or (gd < 0 and tL > 1) then
+    -- (10 m up is enough to start lining up — the hovers keep rising to
+    -- their height meanwhile and the AP holds the ship level while it
+    -- turns; no wait to settle at HoverHeight first. Carl, 1122.)
+    if gd >= mmin(10, HoverHeight - 1.5) or (gd >= HoverHeight - 1.5 and mabs(vUpL) < 0.5) or (gd < 0 and tL > 1) then
       T.phase, T.t0 = "LINE UP", now()
     else
       if tL > 3 and mabs(vUpL) < 0.3 then T.platT = T.platT or now() else T.platT = nil end
@@ -3070,7 +3297,12 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
         -- Close enough (Carl, 1118: a loaded ship stopped at 7 of 10 m and
         -- was refused, then flew to space fine by hand): 60% of the hover
         -- height and at least 4 m carries on, with a note. Lower still stops.
-        if got >= mmax(4, HoverHeight * 0.6) then
+        -- Within 15% (or 3 m): that's just where DU's hover hold settles
+        -- for this ship — the lowest engine reads ~2 m short every time
+        -- (Carl, 1121: 18.3 of 20, 23 of 25, empty on a moon). No note.
+        if got >= mmax(HoverHeight * 0.85, HoverHeight - 3) then
+          T.phase, T.t0, T.platT = "LINE UP", now(), nil
+        elseif got >= mmax(4, HoverHeight * 0.6) then
           Msg(string.format("Hovers top out at %.1f m with this load (HoverHeight %.0f m) — carrying on", got, HoverHeight))
           T.phase, T.t0, T.platT = "LINE UP", now(), nil
         else
@@ -3195,9 +3427,33 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- limit made a winged ship oscillate ±10-20° once real turn/engine lag
     -- was in the sim — Carl: "still bouncing".
     local gamDes = math.asin(clamp(vUpDes / mmax(vF, 30), -0.35, 0.35))
-    T.trim = clamp(T.trim + 0.0004 * vErr * dtc, -math.rad(15), mmax(pMax, 0))
+    -- (no trim learning while far off the wanted climb/sink — a pull-out or
+    -- an overshoot: it wound the trim up during the air-arrival pull-out,
+    -- then held the nose +40° after levelling and shot from 2.2 km past the
+    -- 3.0 km cruise height to 4.2 km, still climbing 90-140 m/s. Carl, 1122.)
+    local farV = vF > 120 and mabs(vErr) > 30
+    if not farV then T.trim = clamp(T.trim + 0.0004 * vErr * dtc, -math.rad(15), mmax(pMax, 0)) end
     local pWant = clamp(gamDes + T.trim + 0.0015 * vErr, -math.rad(15), pMax)
     local step = math.rad(3) * dtc   -- (6°/s when far off brought back a ~9° bounce on slow-turning ships — sim)
+    -- Fast and sinking far faster than wanted (air arrival: the dive comes
+    -- in sinking 100-190 m/s): pull out at 8°/s. At 3°/s levelling from a
+    -- 40° dive took ~15 s and dropped the ship well under the cruise
+    -- height (Carl, 1121-2347: down to 1.6 km). Fast, the wings answer at once.
+    if vF > 120 and vUp < vUpDes - 30 then
+      step = math.rad(8) * dtc
+      -- ...but never more than 12° above the path we're actually on: lift
+      -- comes from moving forward, so a sinking ship pulls out with the
+      -- nose just above its path, gains lift, and the path (and nose) come
+      -- up together. Nose +45° while sinking 160-190 m/s at 1,000 km/h only
+      -- held it on its engines and it kept falling (Carl took over, 1122:
+      -- "it never pointed down to get forward motion and lift").
+      pWant = mmin(pWant, math.atan(vUp, mmax(vF, 1)) + math.rad(12))
+    elseif vF > 120 and vUp > vUpDes + 30 then
+      -- Climbing far faster than wanted (overshooting the height after a
+      -- pull-out): the same quick 8°/s, nose no higher than the path.
+      step = math.rad(8) * dtc
+      pWant = mmin(pWant, math.atan(vUp, mmax(vF, 1)))
+    end
     T.pc = T.pc + clamp(pWant - T.pc, -step, step)
     pitch = T.pc
     -- Burn limit on the TOTAL speed: just after a steep climb much of it
@@ -3261,7 +3517,7 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
         T.upWeakT = T.upWeakT or tNow
         if tNow - T.upWeakT > 3 then
           T.upWeak = true
-          Msg("Down-facing engines can't hold the height here (thinner air) — letting it sink, brakes only stop a fast fall")
+          Msg("Down engines can't hold the height here — letting it sink, brakes stop a fast fall")
         end
       else
         T.upWeakT = nil
@@ -3277,7 +3533,20 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
       if noUp and slowF > 0 and AP.descentR and r > AP.descentR + 350 then fallAt = -25 end
       fallAt = mmin(fallAt, vUpDes - 8)
     end
-    if vUp < fallAt then
+    -- Far from the spot and well above the ground: no brakes for a sink.
+    -- In air they kill the FORWARD speed too, the wings lose lift and it
+    -- sinks more — stuck at 94 km/h, brakes on, throttle off, 13 km out
+    -- after the air-arrival dive came in sinking 189 m/s (Carl, 1121).
+    -- There speed is the cure: the throttle and nose pull it out.
+    local farOut = not T.agg and s and ab and s > 2 * BrakeDist(mmax(vF, 0), ab) + 2000
+      and r > (AP.descentR or (B.top or B.r)) + 1000
+    -- Wings only (no down-facing engines), still flying (40+ m/s forward)
+    -- and well above the descent height: never brakes for a sink either —
+    -- brakes there only take the lift away. 2.5 km from the spot it braked
+    -- 100% at a 50-60 m/s sink, stopped 2 km short and dropped from 3.0 to
+    -- 0.8 km (Carl, 1122). The nose and throttle pull it out instead.
+    local wingsFly = noUp and not T.agg and vF > 40 and r > (AP.descentR or (B.top or B.r)) + 350
+    if vUp < fallAt and not farOut and not wingsFly then
       brake = mmax(brake, clamp((fallAt - vUp) / 10, 0.1, 1))
       if not T.fallMsg then T.fallMsg = true; Msg("Sinking "..math.floor(-vUp + 0.5).." m/s — brakes keeping it to "..math.floor(-fallAt + 0.5).." m/s") end
     end
@@ -3288,7 +3557,10 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- 26 m from the spot (Carl, 1120, wingless ship sinking 8 m/s). Then
     -- only the push that holds the nose-up attitude, and the speed trim
     -- doesn't wind up meanwhile.
-    if brake > 0.3 then
+    -- (any brake, not just over 30%: the fall guard at 17% still wound it
+    -- to 100% throttle against the brakes at 96 km/h, 373 m out — Carl,
+    -- 1121. The approach curve's own braking already zeroes the trim.)
+    if brake > 0.05 then
       T.thr = mmin(T.thr or 0, mmax(accel - glen * mmax(math.sin(pitch), 0), 0))
       accel = mmin(accel, clamp(glen * mmax(math.sin(pitch), 0), 0, aMax) * ramp)
     end
@@ -3344,12 +3616,29 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     local capE = CruiseCap()
     if inAtmo and B and (B.atm or 0) > 0 and not ThinAirClimb() then capE = mmin(capE, BurnCap()) end
     local capBrake = speed > capE * 0.97 and (AP.brake or 0) > 0.005
+    -- Out to space through the air: ~700 km/h is plenty (Carl, 1125: it
+    -- held 1,000+ to space). Over that the spare push goes into a steeper
+    -- climb (up to MaxClimbAngle), not more speed. Not for an orbit-hop
+    -- take-off (needs the sideways speed) or an air trip.
+    local vT = capE
+    -- (T.fullV: this climb stalled at the lower speed — wings need the
+    -- speed in thin air; zero-talent toon + mission package, 1125: held
+    -- 590 km/h, nose 24°, 0 m/s at 3.4 km / 11% air. Back to the burn speed.)
+    -- (ClimbFullV: a climb stalled this session — this ship/load climbs at
+    -- the burn speed from the start, like before 1125. Not saved.)
+    if not T.atmo and not T.fullV and not ClimbFullV and inAtmo and B and (B.atm or 0) > 0 and not ThinAirClimb()
+       and not (OrbitHop and AP.surfB == B and AP.descentR) then
+      vT = mmin(capE, 700 / 3.6)
+      if speed > vT * 0.97 then capBrake = true end
+    end
     if capBrake and vF > 50 then
       T.extra = (T.extra or 0) + math.rad(1.5) * dtc
     elseif atAngle and vUp < 5 and losing then
       -- Steeper isn't working: ease back toward an angle it can hold.
       T.extra = mmax((T.extra or 0) - math.rad(1.5) * dtc, 0)
-    elseif atAngle and vUp < 5 then
+    elseif atAngle and vUp < 5 and (T.aF or 0) > -0.1 then
+      -- (only while not losing speed: losing 0.3 m/s² it nodded the nose
+      -- 20-23° round vUp 5 — Carl, 1125-0742, zero talents + package)
       T.extra = (T.extra or 0) + math.rad(3) * dtc
     elseif atAngle and vUp > 20 then
       T.extra = mmax((T.extra or 0) - math.rad(1) * dtc, 0)
@@ -3374,7 +3663,7 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- 50 m up while gaining 8 m/s², got CAN'T REACH SPACE 10 s in, and
     -- the warning then blocked the stay-in-the-air switch for the trip)
     local gaining = (T.aF or 0) > 1
-    if (vUp < 1.5 and vF > 50 and (climbMax >= capRad - 0.01 or (losing and not atCap))) or (vUp < -2 and vF > 30 and not gaining) then
+    if not T.build and ((vUp < 1.5 and vF > 50 and (climbMax >= capRad - 0.01 or (losing and not atCap))) or (vUp < -2 and vF > 30 and not gaining)) then
       T.sinkT = T.sinkT or tNow
       local sinking = vUp < -2
       if tNow - T.sinkT > (sinking and 3 or 10) and not T.warned then
@@ -3452,7 +3741,7 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- ArchHUD's rocket handling — Dodgin's; written our own way.)
     if Thrust and (Thrust.K or 0) > 0 then
       local capB = (inAtmo and B and (B.atm or 0) > 0 and not ThinAirClimb()) and BurnCap() / BURN_FRAC or 1e9
-      local struggling = T.sinkT and tNow - T.sinkT > 2
+      local struggling = (T.sinkT and tNow - T.sinkT > 2) or T.build   -- (building speed after a stall: rockets help)
       if RocketTest and vF > 30 and not T.rTest then T.rTest = tNow; RocketTest = nil end
       local testing = T.rTest and tNow - T.rTest < 15
       if not RocketOn then
@@ -3486,6 +3775,11 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     if not levelR and B and OrbitHop and AP.surfB == B and AP.descentR and (B.atm or 0) > 0 then
       levelR = B.hard + 2000
     end
+    -- No air (moons): level off just over where the trip takes over (1 km
+    -- over the highest ground), heading for the destination. Climbing full
+    -- angle it left at ~300 m/s straight up and coasted to 13 km in 0.24 g
+    -- while turning, then KILL DRIFT (Carl, Moon 1, 1125).
+    if not levelR and B and (B.atm or 0) <= 0 then levelR = B.hard + 1500 end
     if levelR and B then
       local dhL = levelR - (pos - B.c):len()
       -- (speed ~4 s ahead: a strong ship doubles it in that time)
@@ -3520,12 +3814,52 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- gain speed, then ~15° out to space. Level only once clear of the
     -- ground and still rising; otherwise no lower than 8°.
     do
-      local capS = CruiseCap()
-      if inAtmo and B and (B.atm or 0) > 0 and not ThinAirClimb() then capS = mmin(capS, BurnCap()) end
+      local capS = vT
       local hUpS = (B and T.startR) and ((pos - B.c):len() - T.startR) or 0
-      if inAtmo and vF > 50 and (T.aF or 0) < -0.5 and speed < capS * 0.85 then
+      -- (also stalled: not climbing and not speeding up — a steady 0 m/s
+      -- never counted as "losing", so the nose stayed at 24°)
+      -- (< 8 m/s: 5 m/s while bleeding 1 km/h a second at 13% air was just
+      -- as stuck and never counted — Carl, 1125-0742)
+      -- (also sinking while only creeping faster: it settled at nose 18°,
+      -- sinking 11 m/s, gaining 2 km/h a second — 1125-0742)
+      -- Stalled → COMMIT (T.build): nose down until near the burn speed,
+      -- then climb on — Carl's hand climb. Not near the ground (300 m),
+      -- not on air trips (they level off on purpose).
+      local aF = T.aF or 0
+      -- (only on the ~700 km/h climb: at the burn speed a weak ship's best
+      -- is ~8 m/s, and calling that a stall nosed it down again and again —
+      -- Carl, 1125-0752 at 840 km/h, 23% air)
+      -- (aF < 0.5, was 0.1: creeping +1 km/h a second at 5-6 m/s up isn't a
+      -- climb either — 40 s at 2.8-3.1 km over Alioth, Carl 1125-1746)
+      local stalled = not T.atmo and vT < capE and hUpS > 300 and ((vUp < 8 and aF < 0.5) or (vUp < -2 and aF < 1.5))
+      -- Engines that can lift the ship on their own: losing speed or
+      -- stalled → nose UP and climb out on thrust, slowly, instead of nose
+      -- down for speed (Carl, 1205, mission package: nosing down from 30°
+      -- while climbing 53 m/s ended sinking 30 m/s at 8° — "it could have
+      -- gotten slower before it went to get more speed"; and before that,
+      -- held at 14°, 0 m/s at 3.3 km: "let it climb out slow").
+      local aM = MaxThrustN / mmax(mass, 1)
+      if not T.atmo and inAtmo and vF > 50 and hUpS > 300 and aM > glen * 1.3 and not T.steep
+         and (stalled or (aF < -0.5 and speed < capS * 0.85)) then
+        T.steep = mmin(math.asin(mmin((glen * 1.2 + 2) / aM, 1)) + math.rad(5), math.rad(60))
+        T.flatMsg = true
+        Msg(string.format("Losing speed — the engines can lift it: nose up to %.0f°, climbing out on thrust", math.deg(T.steep)))
+      end
+      if T.steep then stalled = false end
+      -- (or crawling like that for 8 s at any speed: off Haven it held
+      -- 640-680 km/h, over the 0.85 line, climbing 1-3 m/s for ~100 s
+      -- — Carl, 1125-1650, zero talents, fuel only)
+      if inAtmo and vF > 50 and stalled then T.stallT = T.stallT or tNow else T.stallT = nil end
+      if inAtmo and vF > 50 and stalled and (speed < capS * 0.85 or tNow - T.stallT > 8) and not T.build then
+        T.build, T.buildT, T.flatMsg, T.fullV, ClimbFullV = true, tNow, true, true, true
+        Msg("Climb stalled — nose down to build speed, then climbing near the burn speed (for the rest of the session)")
+      end
+      -- (40 s without getting there: give up — the can't-climb check /
+      -- stay-in-the-air switch takes over as before)
+      if T.build and (speed >= capE * 0.85 or not inAtmo or ThinAirClimb() or tNow - T.buildT > 40) then T.build = nil end
+      if inAtmo and vF > 50 and not T.steep and (T.build or (aF < -0.5 and speed < capS * 0.85)) then
         T.flat = (T.flat or 0) + math.rad(2) * dtc
-      elseif (T.aF or 0) > 0.3 or speed >= capS * 0.85 or not inAtmo then
+      elseif aF > 0.3 or speed >= capS * 0.85 or not inAtmo then
         T.flat = mmax((T.flat or 0) - math.rad(1) * dtc, 0)
       end
       local floorA = (hUpS > 500 and vUp > 10) and 0 or math.rad(8)
@@ -3535,6 +3869,17 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
         Msg("Losing speed in the climb — nose down to build speed first")
       end
       climbMax = climbMax - T.flat
+      -- Stuck: full throttle, not climbing, not speeding up (the nose-down
+      -- for speed never lets go when the speed can't build): same steep
+      -- climb out on thrust.
+      if not T.atmo and inAtmo and hUpS > 300 and not T.build and vUp < 3 and mabs(aF) < 0.5 and aM > glen * 1.3 then
+        T.stuckT = T.stuckT or tNow
+        if tNow - T.stuckT > 10 and not T.steep then
+          T.steep = mmin(math.asin(mmin((glen * 1.2 + 2) / aM, 1)) + math.rad(5), math.rad(60))
+          Msg(string.format("Not climbing at full throttle — nose up to %.0f°, climbing out on thrust", math.deg(T.steep)))
+        end
+      else T.stuckT = nil end
+      if T.steep and inAtmo then T.flat, climbMax = 0, mmax(climbMax, T.steep) end
     end
     -- (nose starts up at 8 m/s, full by 33 m/s — was 15 → 50 m/s; Carl
     -- nearly clipped a light on the market pad: "ours could tilt up sooner")
@@ -3641,7 +3986,9 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
   -- brakes, then let go (Carl, 1121: "hold the brakes and let the engines
   -- spool up, just like in real life" — the ship then sets off with full
   -- thrust instead of creeping forward while the engines wind up).
-  if T.phase == "CLIMB" and T.spoolT and now() - T.spoolT < 3 and speed < 10 then
+  -- (7 s since 1121-1903, for slower warm-ups without talents; 6 s at 1902, 5 s at 1758: even with full talents and a load it still had
+  -- to dip the nose for speed at first — Carl.)
+  if T.phase == "CLIMB" and T.spoolT and now() - T.spoolT < 7 and speed < 10 then
     brake = 1
   end
   AP.accel, AP.brake, AP.phase = accel, brake, (T.turning and "TURN" or T.phase)
@@ -3683,9 +4030,116 @@ end
 
 -- orbiting: already in orbit (OrbitNow) — hop round at any height, the
 -- orbit settles to the hop height on the way.
-function StartOrbitHop(pos, orbiting)
+-- ── Air arrival round the far side: insert, hop, glide (Carl, 1122) ──
+-- Like Arch, come in along the planet's edge moving, not stopped over the
+-- spot; unlike Arch, the edge point is on the circle through the SPOT, so
+-- the hop goes straight there and the glide meets the air BEFORE it.
+--  1. AirInsertPlan (at engage): the point where a straight line from the
+--     ship just touches the hop sphere (1.5 km over the hold height), on
+--     the great circle toward the spot. Flown at speed: arrive there at
+--     orbital speed, moving along the planet (APStep, AP.insert).
+--  2. AirInsertReached: there → orbit hop round toward the spot.
+--  3. APOrbitStep (O.air) → AirGlideStart once a ~15° glide from the hop
+--     height reaches the air 20 km before the spot; then the usual glide,
+--     hand-over and air trip.
+-- Only when the planet hides the spot (far side); in sight, the normal
+-- stop above / straight glide as before.
+function AirInsertPlan(pos)
+  if tostring(PlanetArrival or "space"):lower() ~= "air" then return nil end
+  if not (AP.surface and AP.surfB and AP.descentR and AutoLand) or AP.agg or AP.airNo then return nil end
   local B = AP.surfB
-  if not (OrbitHop and B and (B.atm or 0) > 0 and AP.target) then return false end
+  if (B.atm or 0) <= 0 or (B.gm or 0) <= 0 then return nil end
+  if firstBlock(pos, AP.target) ~= B then return nil end
+  -- (at least 4 km over the air top: 1.5 km over the hold point put the
+  -- edge only ~2.5 km over Alioth's air, and the hop fell in — Carl, 1122)
+  local RI = mmax((AP.target - B.c):len() + 1500, B.atm + 4000)
+  local rel = pos - B.c
+  local d = rel:len()
+  if d < RI * 1.1 then return nil end                 -- already close: orbit hop / normal route
+  local p, q = rel / d, norm(AP.target - B.c)
+  local n = p:cross(q)
+  if n:len() < 1e-3 then return nil end               -- exactly opposite: corners
+  n = n / n:len()
+  local t0 = n:cross(p)                               -- in the plane, from us toward the spot
+  local th = math.acos(RI / d)
+  if th >= math.acos(clamp(p:dot(q), -1, 1)) then return nil end
+  local I = B.c + (p * math.cos(th) + t0 * math.sin(th)) * RI
+  for _, O in ipairs(Bodies) do
+    if O ~= B and segHit(pos, I, O.c, obstacleR(O, pos, I)) then return nil end
+  end
+  return I, RI
+end
+
+-- Hand over to the hop this far before the edge point (~15 s at orbital
+-- speed). Fixed, so the speed plan in APStep can aim at it: tied to the
+-- ship's speed it handed over 32 km out still at 7,500 km/h, twice
+-- orbital, sinking 549 m/s — the hop couldn't hold it (Carl, 1122).
+-- 10 s, not 15: at 15 s (16 km out) it still came in sinking 248 m/s.
+function AirInsertHandDist() return mmax(4000, (AP.insert and AP.insert.v or 1000) * 10) end
+
+-- At (or past) the edge point: the hop round toward the spot, or straight
+-- to the glide if the spot is already that close.
+function AirInsertReached(pos, vel)
+  local toI = AP.target - pos
+  local dist = toI:len()
+  -- (hand over ~15 s out, not at the point: the last few km of chasing the
+  -- exact point ran KILL DRIFT and braked to 2,850 km/h — Carl, 1122: "too
+  -- concerned with that point in space". The hop fixes height/direction.)
+  if dist > AirInsertHandDist() and not (vel:dot(toI) < 0 and dist < 30000) then return false end
+  AP.target, AP.insert = AP.holdPt, nil
+  if AirGlideDue(pos) and AirGlideStart(pos) then return true end
+  if StartOrbitHop(pos, true, true) then
+    AP.orbit.air = true
+    Msg("Air arrival: at "..AP.surfB.name.."'s edge — going round toward "..(AP.name or "the spot")..", then gliding in")
+    return true
+  end
+  if not APEngage(true) then APDisengage("couldn't plan the rest from here") end
+  return true
+end
+
+-- Glide due: a ~15° glide from here (tan 15° = 0.268) reaches the air
+-- 20 km before the spot.
+function AirGlideDue(pos)
+  local B = AP.surfB
+  local rE = mmax((B.atm or 0) - 300, AtmoCruiseR(B))
+  local rel = pos - B.c
+  local arc = math.acos(clamp(norm(rel):dot(norm(AP.target - B.c)), -1, 1)) * rE
+  return arc <= 20000 + mmax(rel:len() - rE, 0) / 0.268
+end
+
+-- Into the glide: E on the air top, 20 km before the spot (at most half
+-- the ground distance left), on the circle from the spot toward us. Then
+-- APStep flies the glide (≤30° along the curved ground), the hand-over and
+-- the air trip, as for a straight-in air arrival. AP.target must be the
+-- hold point when called.
+function AirGlideStart(pos)
+  local B = AP.surfB
+  local hold = AP.target
+  local upS = norm(hold - B.c)
+  local upP = norm(pos - B.c)
+  local back = upP - upS * upP:dot(upS)
+  if back:len() < 1e-6 then return false end
+  back = back / back:len()
+  local rE = mmax(B.atm - 300, AtmoCruiseR(B))
+  local run = mmin(20000, math.acos(clamp(upP:dot(upS), -1, 1)) * rE * 0.5)
+  local phE = run / rE
+  local E = B.c + (upS * math.cos(phE) + back * math.sin(phE)) * rE
+  AP.orbit = nil
+  AP.holdPt, AP.airLeg = hold, true
+  AP.airCap = mmin(AP.airCap or math.huge, BurnCapEntry())
+  AP.airE, AP.airRun = E, run
+  AP.target, AP.legs, AP.leg = E, { E }, 1
+  AP.aimOff, AP.kdOn = vec3(), false
+  AP.minRemaining, AP.approachDir, AP.maxPast = nil, nil, nil
+  AP.active = true
+  Msg(string.format("Air arrival: gliding into the air %s before %s, then flying on in the air",
+    FormatDist(run), AP.name or "the spot"))
+  return true
+end
+
+function StartOrbitHop(pos, orbiting, force)
+  local B = AP.surfB
+  if not ((OrbitHop or force) and B and (B.atm or 0) > 0 and AP.target) then return false end
   local R0 = (AP.target - B.c):len()
   local dist = (pos - B.c):len()
   if dist > R0 + 2 * PlanetClearance and not orbiting then                 -- not close: normal route
@@ -3693,7 +4147,7 @@ function StartOrbitHop(pos, orbiting)
     return false
   end
   local blk = firstBlock(pos, AP.target)
-  if blk ~= B then                                                         -- planet not in the way
+  if blk ~= B and not (force and blk == nil) then                         -- planet not in the way (air arrival edge point: hop anyway)
     if blk then Msg("Orbit hop skipped: "..blk.name.." is in the way first, not "..B.name) end
     return false
   end
@@ -3747,6 +4201,8 @@ function APOrbitStep(pos, vel, fwd, up, mass)
   local ab = BrakeAccel(mass)
   local remaining = (AP.target - pos):len()
   AP.minRemaining = mmin(AP.minRemaining or remaining, remaining)
+  -- Air arrival hop: into the glide once it's due (see AirGlideDue).
+  if O.air and AirGlideDue(pos) and AirGlideStart(pos) then return end
 
   -- Twice a second: hand over to the normal AP once the straight line to
   -- the hold point clears the planet and we're within ~2 stops of it.
@@ -3810,7 +4266,7 @@ function APOrbitStep(pos, vel, fwd, up, mass)
   -- (Carl, 1119 on Haven at 2,390 km/h).
   local vrErr, bR = vr - vR, 0
   if vrErr > 15 and vr > 5 then bR = (vrErr - 15) / 40
-  elseif vrErr < -15 and vr < -5 then bR = (-vrErr - 15) / 40 end
+  elseif vrErr < -15 and vr < -5 and not O.air then bR = (-vrErr - 15) / 40 end
   bR = bR * clamp((vt / mmax(vT, 1) - 0.9) / 0.1, 0, 1)
   bR = clamp(bR, 0, mmin(1, aMax * 0.8 / mmax(ab, 0.1)))
   brake = mmax(brake, bR)
@@ -3822,7 +4278,9 @@ function APOrbitStep(pos, vel, fwd, up, mass)
   -- started just above it and sank to 5.3 km, into the thin air top, at
   -- 4,100 km/h) lift with thrust too. Higher up the gentle speed-only
   -- climb stays (Carl liked it).
-  if vt < vOrb * 0.85 or r < (B.atm or 0) + 1000 then
+  -- (air arrival hop: also when sinking fast — it took over sinking 549
+  -- m/s and fell from 10 to 1.5 km over the air top on speed alone. Carl, 1122)
+  if vt < vOrb * 0.85 or r < (B.atm or 0) + 1000 or (O.air and vr < vR - 30) then
     Ar = mmax(0.3 * (vR - vr) + gIn - mmax(vt, 0) ^ 2 / r, 0)
   end
   -- Rising much too fast while still under speed (brakes faded out): part
@@ -3846,6 +4304,16 @@ function APOrbitStep(pos, vel, fwd, up, mass)
   local aim, accelWant = t, 0
   if d:len() > 0.05 then aim, accelWant = d / d:len(), d:len() end
   local ramp = clamp((fwd:dot(aim) - 0.966) / (0.996 - 0.966), 0, 1)
+  -- Air arrival hop sinking fast: nose 25° above the path (45° when
+  -- already over speed), full push. Brakes only slowed it along the circle
+  -- (the sink is a few % of the speed) and the 60° aim they asked for was
+  -- never reached, so the thrust stayed off: it sank 247 m/s straight into
+  -- the air at 4,000 km/h (Carl, 1557). Thrust within 35° of the aim.
+  if O.air and vr < vR - 30 then
+    aim = norm(t + rp * (brake > 0 and 1 or 0.47))
+    accelWant = aMax
+    ramp = clamp((fwd:dot(aim) - 0.82) / 0.1, 0, 1)
+  end
 
   AP.remaining, AP.vAlong, AP.vDes = s, vt, vT
   AP.accel, AP.brake, AP.phase = mmin(accelWant, aMax) * ramp, brake, "ORBIT"
@@ -3938,7 +4406,48 @@ function APStep(pos, vel, fwd, up, mass)
   if AP.takeoff then return APTakeoffStep(pos, vel, fwd, up, mass) end
   if AP.descent then return APDescentStep(pos, vel, fwd, up, mass) end
   if AP.orbit then return APOrbitStep(pos, vel, fwd, up, mass) end
+  if AP.airLeg and AirArrivalHandover(pos) then return end
+  if AP.insert and AirInsertReached(pos, vel) then return end
   local legs = AP.legs
+  -- Surface spot from space: the hold point is only the top of the down
+  -- line. Once the stop is near, move it (once) to the point on the line
+  -- level with where we'd stop anyway, like ArchHUD setting a new point —
+  -- instead of turning to chase the exact point (Carl, NC 1123: ALIGN 25°
+  -- with no thrust 920 m out, "still trying to reach the point instead of
+  -- just going down under it").
+  if AP.surface and AP.surfB and AP.leg == #legs and AP.lineSet ~= legs
+     and not AP.airLeg and not AP.insert and not AP.agg and AP.descentR then
+    local B = AP.surfB
+    local speed0 = vel:len()
+    local rem0 = (AP.target - pos):len()
+    local dB = BrakeDist(speed0, BrakeAccel(mass))
+    if speed0 > 20 and rem0 < mmax(3000, dB * 1.5) and vel:dot(AP.target - pos) > 0 then
+      local dn, Rh = norm(AP.target - B.c)
+      -- Where our straight path passes closest to the down line.
+      local u = vel / speed0
+      local w0 = pos - B.c
+      local b, d, e = u:dot(dn), u:dot(w0), dn:dot(w0)
+      local den = 1 - b * b
+      local t = den > 0.01 and (b * e - d) / den or -1
+      local hS = den > 0.01 and (e - b * d) / den or 0
+      local side = t > 0 and ((pos + u * t) - (B.c + dn * hS)):len() or math.huge
+      -- (down the line only: this path is straight, gravity only sags it,
+      -- so "it'd stop 1.5 km above" was hopeful — it ended under the point
+      -- and climbed back, twice. Carl, 1205: "it goes straight to it
+      -- instead of above it")
+      local lo, hi = AP.descentR + 300, Rh + 50
+      if t < rem0 + 500 and side < 200 and hS > lo and hS < hi then
+        AP.lineSet = legs
+        if mabs(hS - Rh) > 50 then
+          local P = B.c + dn * hS
+          legs[#legs], AP.target = P, P
+          AP.aimOff, AP.minRemaining = vec3(), nil
+          Msg(string.format("Stopping on the down line %s %s the planned point (where it would stop anyway), then down",
+            FormatDist(mabs(hS - Rh)), hS > Rh and "above" or "below"))
+        end
+      end
+    end
+  end
   -- Final leg: aim at the target shifted by the look-ahead correction
   -- (PredictCorrect), so gravity during braking carries us onto the point.
   local aimPt = legs[AP.leg]
@@ -3948,11 +4457,40 @@ function APStep(pos, vel, fwd, up, mass)
   -- own height, so small final moves keep the nose level instead of
   -- pointing it 50-90° down/up at a point a few dozen metres away.
   local tgt = AP.target
-  if AP.surface and AP.surfB and AP.leg == #legs then
+  if AP.airLeg and AP.surfB then
+    -- Air arrival glide: down to E along the CURVED ground — the height
+    -- still to lose over the ground distance left, never steeper than 30°.
+    -- (The straight-line angle counted the planet's curve as drop: 118 km
+    -- out that's ~50 km, so it read "steeper than 30°", flew 30° below the
+    -- local horizon all the way, met the air top ~65 km short of E and
+    -- then flew level above it on its engines — nose +65°, full thrust,
+    -- sinking 150-177 m/s. Carl, 1122: "60 km is a little far".)
+    local B = AP.surfB
+    local rel = pos - B.c
+    local Rp = rel:len()
+    local up = rel / Rp
+    local rE = (AP.target - B.c):len()
+    local upE = norm(AP.target - B.c)
+    local hz = upE - up * up:dot(upE)               -- level, toward E
+    local hl = hz:len()
+    local arc = math.acos(clamp(up:dot(upE), -1, 1)) * rE
+    if hl > 1e-6 and arc > 1 then
+      local a = clamp(math.atan(Rp - rE, arc), 0, math.rad(30))
+      AP.airGlide = a > math.rad(29.5)
+      aimPt = pos + (hz / hl * math.cos(a) - up * math.sin(a)) * 1000
+    else
+      AP.airGlide = false
+    end
+  elseif AP.surface and AP.surfB and AP.leg == #legs and not AP.insert then
     local dn, Rh = norm(AP.target - AP.surfB.c)
     local rel = pos - AP.surfB.c
     local h = rel:dot(dn)
-    if (rel - dn * h):len() < 300 and mabs(h - Rh) < 500 and h > (AP.descentR or 0) + 100 then
+    local side = (rel - dn * h):len()
+    -- (sunk BELOW the point — gravity while braking: never climb back up,
+    -- stop over the line where we are. Carl, Moon 1 1125: 491 m under it,
+    -- nose away from the moon, burning up to the point)
+    local sunk = h < Rh and side < 1000 and h > (AP.descentR or 0) + 300 and h > (AP.surfB.atm or 0)
+    if sunk or (side < 300 and mabs(h - Rh) < 500 and h > (AP.descentR or 0) + 100) then
       tgt = AP.surfB.c + dn * h
       aimPt = tgt
     end
@@ -3999,6 +4537,56 @@ function APStep(pos, vel, fwd, up, mass)
       end
     end
   end
+  -- Air arrival round the far side: reach the switch to the final leg at
+  -- no more than orbital speed (AirCornerPlan; 80% of the brakes planned).
+  if AP.swPt and AP.swV and AP.leg < #legs then
+    local dSw = mmax((AP.swPt - pos):len() - 2000, 0)
+    vBrake = mmin(vBrake, msqrt(AP.swV * AP.swV + 2 * ab0 * 0.8 * dSw))
+  end
+  -- Air arrival: E is where the air trip takes over, not a stop — arrive
+  -- there at the entry speed (90% of the burn cap: room for gravity),
+  -- counting the energy gravity adds on the way down.
+  if AP.airLeg and AP.surfB then
+    local B = AP.surfB
+    local vIn = (AP.airCap or BurnCapEntry()) * 0.9
+    local rem = (AP.target - pos):len()
+    local Rp, Rt = (pos - B.c):len(), (AP.target - B.c):len()
+    local dPhi = (B.gm or 0) > 0 and Rp > Rt and B.gm * (1 / Rt - 1 / Rp) or 0
+    vBrake = msqrt(mmax(vIn * vIn + 2 * ab0 * rem - 2 * dPhi, vIn * vIn))
+    -- Whatever leg or aim: never faster than can still be slowed to the
+    -- entry speed before the air top, diving in at 30° (2× the height of
+    -- path; gravity adds g per metre of height on the way). A cap tied
+    -- to the air itself, not to a waypoint the ship may have missed.
+    local hAir = Rp - (B.atm or 0)
+    if hAir > 0 then
+      local g = vec3(core.getWorldGravity()):len()
+      vBrake = mmin(vBrake, msqrt(vIn * vIn + 2 * mmax(2 * ab0 - g, 0.5 * ab0) * hAir))
+      -- (No flat "entry speed for the last 15 km" cap any more: the glide
+      -- is ≤30° along the curved ground now, so the curve above already
+      -- brings it to the entry speed right AT the air top. With the flat
+      -- cap it crawled the last 35 km above the air at 1,010 km/h — far
+      -- too slow to stay up in vacuum, nose +70° holding it on the engines,
+      -- slower than an orbit. Carl, 1122.)
+    end
+    if (unit.getAtmosphereDensity() or 0) > 0.0001 then vBrake = mmin(vBrake, BurnCap(), AP.airCap or BurnCapEntry()) end
+    -- Never faster than orbital speed here while gliding down: faster than
+    -- that the path curves UP away from the planet and the engines must
+    -- push it down. At 6,000-9,000 km/h the glide fell behind its line
+    -- (sinking 150-380 m/s where ~700 was needed), got "too steep" and
+    -- gave up 12 km before the entry (Carl, 1122). Slower, gravity bends
+    -- the path down for us.
+    if (B.gm or 0) > 0 then vBrake = mmin(vBrake, msqrt(B.gm / Rp)) end
+  end
+  -- Air arrival, edge point: not a stop — arrive there at orbital speed
+  -- (90% of the brakes planned, gravity's energy counted).
+  if AP.insert and AP.surfB then
+    local B = AP.surfB
+    local rem = mmax((AP.target - pos):len() - AirInsertHandDist(), 0)   -- (at the hand-over, not the point)
+    local Rp, Rt = (pos - B.c):len(), (AP.target - B.c):len()
+    local dPhi = Rp > Rt and B.gm * (1 / Rt - 1 / Rp) or 0
+    local vI = AP.insert.v
+    vBrake = msqrt(mmax(vI * vI + 2 * ab0 * 0.9 * rem - 2 * dPhi, vI * vI))
+  end
   local vDes = mmin(vCap, vBrake)
   -- Surface spot: the hold point only marks the top of the down line.
   -- Once we're ON that line (within 30 m) and not drifting sideways, the
@@ -4006,10 +4594,14 @@ function APStep(pos, vel, fwd, up, mass)
   -- the exact point made the AP hunt round it for ~30 s, nose swinging
   -- from 85° down to 89° up (Carl's "flipping around", reproduced in sim).
   local onLine = false
-  if AP.surface and AP.surfB and AP.leg == #legs and remaining < 300 and CanDescend(30) then
+  if AP.surface and AP.surfB and AP.leg == #legs and remaining < 300 and not AP.insert and CanDescend(30) then
     local dn = norm(AP.target - AP.surfB.c)
     local vSide = (vel - dn * vel:dot(dn)):len()
-    onLine = vSide < 5 and mabs(vel:dot(dn)) < 50
+    -- (air arrival, in the air: the descent's belly tilt steers the rest,
+    -- so hand over while still sliding up to 15 m/s instead of fighting
+    -- gravity to a dead stop first)
+    local sideOk = (AP.airLeg and (unit.getAtmosphereDensity() or 0) > 0.01) and 15 or 5
+    onLine = vSide < sideOk and mabs(vel:dot(dn)) < 50
   end
   -- Obstacle on the path (radar, see UpdateThreats): plan to stop at the
   -- stop point in front of it, like a nearer target. Never steers round.
@@ -4044,7 +4636,21 @@ function APStep(pos, vel, fwd, up, mass)
     APArrive()
     StartDescent()
     return
-  elseif remaining <= ArriveTol() and AP.leg == #legs then
+  elseif AP.surface and AP.surfB and AP.leg == #legs and not AP.airLeg and not AP.insert
+     and speed < 30 and remaining < 1500 and CanDescend(1000) then
+    -- Slow, close and above the spot but not on the line: go down now —
+    -- the descent creeps across on the way. Chasing the last few hundred
+    -- metres sideways in gravity with rear engines only, it sat on BURN
+    -- with the engines idle, 693 m off at 14.8 km over Alioth, twice
+    -- (Carl, 1125-1650, zero talents).
+    local B = AP.surfB
+    local dn = norm(AP.target - B.c)
+    local rel = pos - B.c
+    Msg(string.format("Slow and %s off the down line — going down now, creeping onto the spot on the way", FormatDist((rel - dn * rel:dot(dn)):len())))
+    APArrive()
+    StartDescent()
+    return
+  elseif remaining <= ArriveTol() and AP.leg == #legs and not AP.airLeg and not AP.insert then
     brake, AP.phase = 1, "STOPPING"
     if speed < 2 then
       APArrive()
@@ -4074,8 +4680,13 @@ function APStep(pos, vel, fwd, up, mass)
     do
       local Bn = NearestBody(pos)
       local gl = vec3(core.getWorldGravity()):len()
+      -- (air arrival in the air counts too: it's a flight through the air
+      -- to the down line, not a space stop. Without this the last 2.7 km
+      -- ran on KILL DRIFT, full throttle AND full brakes at 187 km/h —
+      -- the brakes only make a ship in the air sink. Carl, 1121.)
+      local airIn = AP.airLeg and AP.surfB == Bn and (unit.getAtmosphereDensity() or 0) > 0.0001
       if Bn and gl > 0.3 and (pos - Bn.c):len() < Bn.hard + PlanetClearance
-         and not (AP.surfB == Bn and AP.leg == #legs and remaining < 20000) then
+         and (airIn or not (AP.surfB == Bn and AP.leg == #legs and remaining < 20000)) then
         nearB = Bn
         local upB = norm(pos - Bn.c)
         local vr, dr = vel:dot(upB), vErr:dot(upB) + vel:dot(upB)   -- now / wanted outward speed
@@ -4085,6 +4696,11 @@ function APStep(pos, vel, fwd, up, mass)
     local eLen = vErr:len()
     local alongErr = vErr:dot(toAim)
     local latVec = vErr - toAim * alongErr
+    -- (1020 let gravity bend the corner leg down on air arrivals instead of
+    -- holding the line. Taken out in 1122: the lower the ship sank, the
+    -- further away the planet's edge kept the final leg — "7.5 km to the
+    -- final leg" for 20 s while KILL DRIFT braked it from 4,900 to 750
+    -- km/h. Holding the corner line, nose up if need be, reached the glide.)
     local latLen = latVec:len()
     -- Thrust budget. Rear engines only push along the nose, so sideways
     -- correction comes from TILTING the nose while burning. It gets its
@@ -4128,6 +4744,13 @@ function APStep(pos, vel, fwd, up, mass)
     -- Thrust ramps in from 15° off to full at 5° off, so the ship starts
     -- fixing its course while still turning (it used to coast until 5°).
     local ramp = clamp((fwd:dot(aim) - 0.966) / (0.996 - 0.966), 0, 1)
+    -- Near a planet: thrust from 50° off, full at 25° (cos > 0.64: most of
+    -- the push still helps). Coasting through the turn out of a steep
+    -- climb, gravity drained the speed while it waited for 15° (Carl, 1205:
+    -- "it doesn't need to get so slow"). Deep space keeps the tight ramp.
+    -- (also well off course anywhere: a big error isn't the tiny-drift hunting
+    -- the tight ramp is for — Carl, 1205: "waited a long time to change angles")
+    if nearB or latLen > 50 then ramp = clamp((fwd:dot(aim) - 0.643) / (0.906 - 0.643), 0, 1) end
     if ramp > 0 then
       accel = mmin(accelWant, aMax) * ramp
       if correcting then AP.phase = "CORRECT"
@@ -4137,7 +4760,14 @@ function APStep(pos, vel, fwd, up, mass)
     end
     -- Moving well off-course (e.g. engaged while flying elsewhere):
     -- brakes kill the bad velocity while we turn.
-    if speed > 30 and vAlong < speed * 0.5 and not nearB then brake, AP.phase = 1, "KILL DRIFT" end
+    -- (air arrival glide, still above the air: no full brakes to turn —
+    -- they took ~1,000 km/h off the glide's speed each time, Carl 1122;
+    -- the engines and gravity bend the path down instead)
+    local glideUp = (AP.airLeg and (unit.getAtmosphereDensity() or 0) < 0.0001) or AP.insert   -- (edge leg: no KILL DRIFT either)
+    -- (only if the engines would need > 8 s to fix it alone: an empty EVO off
+    -- Moon 1 sat on full brakes + full throttle at 1,377 km/h, nose already
+    -- round — Carl, 1205: "got fairly slow with brakes again")
+    if speed > 30 and vAlong < speed * 0.5 and latLen > aMax * 8 and not nearB and not glideUp then brake, AP.phase = 1, "KILL DRIFT" end
     -- Turning a corner (dog-leg skipped / new heading): if the sideways
     -- motion is more than the engines can fix in ~8 s, bring in the brakes
     -- too (Carl's ship: brakes ~6× the engines). Brake-and-turn instead of
@@ -4157,17 +4787,29 @@ function APStep(pos, vel, fwd, up, mass)
     local tFix = latLen / aMax
     local orbit = AP.leg == #legs and latLen > 20 and mmax(vAlong, 0) * tFix > mmax(remaining, 0) * 0.5
     local need = (latLen > mmax(50, aMax * 4) and ramp < 0.5)
-              or (AP.kdOn and latLen > mmax(30, aMax * 2.5))
+              or (AP.kdOn and latLen > mmax(30, aMax * 5))   -- (was 2.5 s of engine work: braked too long, 1205)
               or orbit
     -- Last 300 m: ANY sideways slide past the point gets braked, not just
     -- above 30 m/s. The stop used to end still sliding ~28 m/s sideways
     -- past the point; the AP then swung the nose round to chase it and
     -- hunted for ~30 s, nose 85° down to 89° up (Carl's flip, sim).
     local endSlide = AP.leg == #legs and remaining < 300 and latLen > 3 and speed > 2
-    if (speed > 30 and need and not nearB) or endSlide then
+    if (speed > 30 and need and not nearB and not glideUp) or endSlide then
       brake, AP.phase, AP.kdOn = 1, "KILL DRIFT", true
     else
       AP.kdOn = false
+    end
+    -- KILL DRIFT: the brakes already take speed off (all of it, any way we
+    -- face), so the engines only fix the DIRECTION — nose toward the
+    -- sideways fix, leaning toward the target (~68° off the line), never
+    -- back along our motion. Aiming at the whole error pointed the nose
+    -- away from the planet after a corner (retro), engines and brakes both
+    -- slowing, and the path never bent down: 32° → 42° off the glide in
+    -- 10 s at 12,700 km/h (Carl, 1122: "kill drift can point to the planet").
+    if AP.phase == "KILL DRIFT" and not endSlide and latLen > 1 then
+      aim = norm(latVec / latLen + toAim * 0.4)
+      local r2 = clamp((fwd:dot(aim) - 0.966) / (0.996 - 0.966), 0, 1)
+      accel = mmin(latLen, aMax) * r2
     end
   end
   -- Space route dipping into the air (e.g. falling back in after leaving
@@ -4184,7 +4826,16 @@ function APStep(pos, vel, fwd, up, mass)
   -- our motion whichever way we face), so hold attitude instead of
   -- chasing the line (Carl: pointless turning while braking). In
   -- atmosphere a later version may want to steer here.
-  if brake > 0 and AP.phase ~= "KILL DRIFT" and not burnBrake then AP.angVel = vec3()   -- (any braking: the gentle stop must not swing the nose up at the point)
+  -- (air arrival, lining up or gliding: DO keep turning toward the line
+  -- while braking — the nose froze pointing away from the planet after
+  -- the last corner and KILL DRIFT then started from there. Carl, 1122.)
+  -- Braking elsewhere: keep pointing along the line too, so the engines are
+  -- ready the moment braking ends (frozen, the nose could face away and
+  -- lose seconds swinging round). Held still only for the last 3 km of the
+  -- final stop, where the aim point is close and the nose chased it
+  -- (85° down to 89° up). Carl, 1122: turn while braking, fix the chase later.
+  local nearStop = AP.leg == #legs and remaining < 3000 and not AP.airLeg and not AP.insert
+  if brake > 0 and AP.phase ~= "KILL DRIFT" and not burnBrake and nearStop then AP.angVel = vec3()   -- (the gentle stop must not swing the nose up at the point)
   else AP.angVel = AlignAV(fwd, aim, up) end
   -- In gravity, keep the wings level (roll round the nose only, so the
   -- aim is unchanged). Carl: arriving upside down above a planet would
@@ -4224,6 +4875,13 @@ end
 function PredictCorrect()
   if not (AP.active and AP.legs and AP.leg == #AP.legs) then return end
   if (AP.brake or 0) > 0 then return end      -- can't steer while braking
+  -- Air arrival inside the air: the engines hold gravity off there, so a
+  -- brakes-only fall is the wrong picture (it said "miss 6.4 km" 2.7 km
+  -- out and shifted the aim up — Carl, 1121).
+  if AP.airLeg or AP.insert then   -- (aims for an entry point at speed, not a stop)
+    AP.aimOff, AP.predMiss = vec3(), nil
+    return
+  end
   local C = construct
   local pos, vel = vec3(C.getWorldPosition()), vec3(C.getWorldVelocity())
   local mass = C.getMass()
@@ -4291,11 +4949,210 @@ function PredictCorrect()
   local miss = vec3(px, py, pz) - S
   local lat = miss - u * miss:dot(u)
   -- Aim the other way by the predicted miss (direct, no running total),
-  -- smoothed, and never more than 3% of the distance or 20 km.
+  -- smoothed, and never more than 8% of the distance or 20 km.
+  -- (was 3%: 72 km out it predicted a 4.9 km sag but could only shift
+  -- 2.2 km, so it came in under the hold point — Carl, 1205)
   local off = (AP.aimOff or vec3()) * 0.7 - lat * 0.3
-  local lim = mmin(dist * 0.03, 20000)
+  local lim = mmin(dist * 0.08, 20000)
   if off:len() > lim then off = off * (lim / off:len()) end
   AP.aimOff, AP.predMiss = off, lat:len()
+end
+
+-- ── "Air" arrival (PlanetArrival = "air") ─────────────────────────
+-- Instead of stopping above the atmosphere and coming straight down
+-- (SAGA-style; Carl: the stop above the planet ends in a KILL DRIFT
+-- fight against gravity), switch the final leg to a point INSIDE the
+-- air over the spot, at the atmosphere trips' cruise height, once the
+-- straight line there clears the terrain (and other bodies). The space
+-- AP flies it under the burn speed (entry planned in APStep) and the
+-- normal descent comes down from there, steering in the air.
+function AirArrivalCheck()
+  if AP.airLeg then return AirArrivalAbort() end
+  if AP.insert then return end
+  AP.airWait = nil
+  if not (AP.active and AP.legs and AP.leg == #AP.legs) or AP.airNo then return end
+  if tostring(PlanetArrival or "space"):lower() ~= "air" then return end
+  if not (AP.surface and AP.surfB and AP.descentR and AutoLand) or AP.agg or AP.orbit or AP.takeoff or AP.descent then return end
+  local B = AP.surfB
+  if (B.atm or 0) <= 0 then return end
+  local pos = vec3(construct.getWorldPosition())
+  if (pos - B.c):len() < B.atm then return end            -- already in the air: the air trip's job
+  -- GLIDE into the air, never steeper than 30°: the wings need forward
+  -- speed to catch the air (Carl, 1121; ArchHUD's re-entry caps its dive
+  -- at 30° the same way). One point E just inside the air top, on the
+  -- great circle from the ship to the spot, where a 30° glide from here
+  -- meets the air (at most AIR_RUN before the spot). APStep flies straight
+  -- at E but never steeper than 30°. (The first version bent at a fixed
+  -- point 10 km above the air: the ship fell down to it from far above,
+  -- 2,882 km/h sinking 605 m/s, and left it slow and still falling —
+  -- nose 44° up on full thrust. Carl, 1122.)
+  local AIR_RUN, MIN_RUN = 20000, 12000
+  local upS = norm(AP.target - B.c)
+  local Rp = (pos - B.c):len()
+  local upP = (pos - B.c) / Rp
+  local cS = clamp(upP:dot(upS), -1, 1)
+  local back = upP - upS * cS                       -- from the spot toward the ship, along the ground
+  if back:len() < 1e-6 then return end              -- straight overhead: no way in to glide along
+  back = back / back:len()
+  local rE = mmax(B.atm - 300, AtmoCruiseR(B))
+  -- Where a 30° glide reaches the air top (tan 60° = 1.732 per metre of
+  -- height). Under MIN_RUN before the spot: too high / too close — the
+  -- normal stop above the air.
+  local run = math.acos(cS) * rE - 1.732 * (Rp - rE)
+  if run < MIN_RUN then return end
+  run = mmin(run, AIR_RUN)
+  local phE = run / rE
+  local E = B.c + (upS * math.cos(phE) + back * math.sin(phE)) * rE
+  if segHit(pos, E, B.c, (B.top or B.r) + 2000) then return end
+  for _, O in ipairs(Bodies) do
+    if O ~= B and segHit(pos, E, O.c, obstacleR(O, pos, E)) then return end
+  end
+  -- Only once our motion is roughly lined up with the glide (within ~20°)
+  -- or slow enough to turn cheaply. Switching straight off the last corner
+  -- (still 12,850 km/h along the corner's path, climbing 500 m/s, ~55° off)
+  -- froze the nose while braking, then flipped it in KILL DRIFT while the
+  -- planet curved away below — the glide no longer fit (Carl, 1122).
+  -- Until then the normal final leg turns us toward the spot.
+  do
+    -- (same curved-ground glide angle as APStep flies)
+    local upE = norm(E - B.c)
+    local hz = upE - upP * upP:dot(upE)
+    local hl = hz:len()
+    local a = clamp(math.atan(Rp - rE, math.acos(clamp(upP:dot(upE), -1, 1)) * rE), 0, math.rad(30))
+    local dir = hl > 1e-6 and (hz / hl * math.cos(a) - upP * math.sin(a)) or norm(E - pos)
+    local vel = vec3(construct.getWorldVelocity())
+    local sp = vel:len()
+    local vIn = (AP.airCap or BurnCapEntry()) * 0.9
+    if sp > 2 * vIn and vel:dot(dir) < sp * 0.94 then
+      AP.airWait = math.deg(math.acos(clamp(vel:dot(dir) / sp, -1, 1)))
+      return
+    end
+  end
+  AP.airWait = nil
+  AP.holdPt, AP.airLeg = AP.target, true
+  AP.airCap = mmin(AP.airCap or math.huge, BurnCapEntry())   -- last in-air figure, read BEFORE this air updates it (kept lowest for the trip)
+  AP.airE, AP.airRun = E, run
+  AP.target, AP.legs, AP.leg = E, { E }, 1
+  AP.aimOff, AP.kdOn = vec3(), false
+  Msg(string.format("Air arrival: gliding into the air (30° at most) %s before %s, then flying on in the air (under the burn speed)",
+    FormatDist(run), AP.name or "the spot"))
+end
+
+-- Air arrival round the far side: the turn off the last corner onto the
+-- final leg has to bend the path down toward the air. At 13-14,000 km/h
+-- it can't: KILL DRIFT pointed at the planet (1122-0809), but the path went
+-- 32° → 46° off the glide while the planet curved away (Carl, 1122). So on
+-- the corner legs, plan to reach the SWITCH to the final leg (where the
+-- straight line to the hold point clears the planet) no faster than
+-- orbital speed at the hold height (~3,400 km/h on Alioth). Full speed the
+-- rest of the way; only the last ~100 km is braked. Sets AP.swPt / AP.swV
+-- (used in APStep).
+function AirCornerPlan()
+  AP.swPt, AP.swV = nil, nil
+  if not (AP.active and AP.legs and AP.leg < #AP.legs) or AP.airNo or AP.orbit or AP.takeoff or AP.descent then return end
+  if tostring(PlanetArrival or "space"):lower() ~= "air" then return end
+  if not (AP.surface and AP.surfB and AP.descentR and AutoLand) or AP.agg then return end
+  local B = AP.surfB
+  if (B.atm or 0) <= 0 then return end
+  local pos = vec3(construct.getWorldPosition())
+  -- On corners now, but the edge-point way in clear from here? Switch to
+  -- it. (1314 kept the corners all the way from Moon 1: at engage the
+  -- line to Alioth's edge still crossed the moon just taken off from —
+  -- or "arrival air" was typed after engaging. Carl, 1122.)
+  if not AP.insert then
+    local I, RI = AirInsertPlan(pos)
+    if I then
+      AP.holdPt, AP.target = AP.target, I
+      AP.insert = { R = RI, v = msqrt(B.gm / RI) }
+      AP.legs, AP.leg = { I }, 1
+      AP.aimOff, AP.kdOn = vec3(), false
+      AP.minRemaining, AP.approachDir, AP.maxPast = nil, nil, nil
+      Msg("Air arrival: heading in along "..B.name.."'s edge now instead of the corners")
+      return
+    end
+  end
+  local fin, C = AP.legs[#AP.legs], AP.legs[AP.leg]
+  -- Where along this leg the final leg opens up (bisection; not open even
+  -- at the corner → the corner itself, the earliest the switch can be).
+  local sw = C
+  if SegmentClear(pos, fin) then sw = pos
+  elseif SegmentClear(C, fin) then
+    local lo, hi = 0, 1
+    for _ = 1, 8 do
+      local m = (lo + hi) / 2
+      if SegmentClear(pos + (C - pos) * m, fin) then hi = m else lo = m end
+    end
+    sw = pos + (C - pos) * hi
+  end
+  local rH = (fin - B.c):len()
+  local gm = (B.gm or 0) > 0 and B.gm or 0
+  if gm <= 0 then return end
+  AP.swPt, AP.swV = sw, msqrt(gm / rH)
+end
+
+-- Still above the air and a 30° glide from here would now meet the air
+-- less than 5 km before the spot (fell steeply meanwhile — killing a
+-- sideways drift from the last corner, Carl 1122): give up the glide and
+-- make the normal stop above the air, at this height or the hold point,
+-- whichever is lower (never a climb back up). Once per target.
+function AirArrivalAbort()
+  if not (AP.active and AP.surfB and AP.holdPt) or AP.takeoff or AP.descent then return end
+  local B = AP.surfB
+  local pos = vec3(construct.getWorldPosition())
+  local Rp = (pos - B.c):len()
+  if Rp < (B.atm or 0) then return end
+  local upS = norm(AP.holdPt - B.c)
+  local rE = (AP.target - B.c):len()
+  local run = math.acos(clamp(norm(pos - B.c):dot(upS), -1, 1)) * rE - 1.732 * (Rp - rE)
+  if run >= 5000 then return end
+  local R = mmin((AP.holdPt - B.c):len(), mmax(Rp, (B.atm or B.r) + 1000))
+  AP.target = B.c + upS * R
+  AP.legs, AP.leg, AP.airLeg, AP.airE, AP.airNo = { AP.target }, 1, nil, nil, true
+  AP.aimOff, AP.kdOn = vec3(), false
+  Msg("Air arrival: too steep from here to glide in — stopping above the air over "..(AP.name or "the spot").." instead, then down")
+end
+
+-- Air arrival, once IN the air (0.5%+): hand the rest to the air
+-- trip — the same flying as an atmosphere hop (cruise at a height, slow
+-- with the nose level, stop over the spot, descend). The space AP can't
+-- fly in air: it tried to stop dead at the in-air point, nose straight
+-- up on full throttle AND full brakes, and the ship fell (Carl, 1121 —
+-- he had to take over; Alt+1 from there flew it as an air trip and
+-- landed 2 m from the spot). PlanetTrips doesn't matter here: we're
+-- already in the air.
+function AirArrivalHandover(pos)
+  if not (AP.active and AP.airLeg and AP.surfB and AP.holdPt) or AP.takeoff or AP.descent then return false end
+  local B = AP.surfB
+  local rNow = (pos - B.c):len()
+  -- (from 0.5% air, near the top — ArchHUD's glide re-entry also hands
+  -- over to its altitude hold + fly-to-target right at the air top)
+  -- (past E counts too: missing E by more than 1.5 km must never turn the
+  -- ship back round to it — fly on in the air from wherever we are)
+  local atE, pastE = false, false
+  if AP.airE then
+    atE = (pos - AP.airE):len() < 1500
+    local upS = norm(AP.holdPt - B.c)
+    pastE = math.acos(clamp(norm(pos - B.c):dot(upS), -1, 1)) * rNow < (AP.airRun or 0) - 500
+  end
+  if rNow > (B.atm or 0) + (pastE and 2000 or 0) then return false end
+  if (unit.getAtmosphereDensity() or 0) < 0.005 and not (atE or pastE) then return false end
+  AP.target, AP.airLeg, AP.airE = AP.holdPt, nil, nil
+  local m = Msg; Msg = function() end              -- (no "Take-off →" line)
+  local ok = StartTakeoff()
+  Msg = m
+  if not ok or not AP.takeoff then
+    Msg("Air arrival: couldn't switch to air flying — brake and fly by hand")
+    return false
+  end
+  local T = AP.takeoff
+  T.B, T.atmo, T.whyOut = B, true, nil
+  -- Straight to level flight (CRUISE: holds the height with the nose),
+  -- never the take-off CLIMB (45° nose-up climb) — Carl, 1122: "it never
+  -- tried to do level flight"; braked at 1.6 km, nose 30° up.
+  T.phase, T.pc, T.fromAir = "CRUISE", nil, now()
+  T.cruiseR = mmax(mmin(rNow, AtmoCruiseR(B)), (B.top or B.r) + 300, (AP.descentR or B.r) + 100)
+  Msg(string.format("Air arrival: in the air — flying on to %s at %s, then down", AP.name or "the spot", FormatDist(T.cruiseR - B.r)))
+  return true
 end
 
 -- Twice a second: skip dog-leg waypoints as soon as the direct line
@@ -5044,7 +5901,7 @@ function AggNoPulsors(s)
   s = s or AggRead()
   return s and s.pulsors == 0
 end
-AGG_NOPULS = "AGG has no pulsors linked — it can't lift anything. Link the pulsors to this generator (agg shows the count)"
+AGG_NOPULS = "AGG has no pulsors linked — link the pulsors to the generator"
 
 -- ── AGG trip ──
 -- AGG on (with pulsors) and the target a spot on a planet with air: the
@@ -5165,7 +6022,7 @@ function AggCommand(arg)
     Msg(string.format("AGG height set to %d m — the AGG is off (agg on or Alt+G turns it on)", want))
   elseif s.base and mabs(s.base - want) > 2 then
     local eta = (Agg.rate and Agg.rate > 0.05) and (" (~"..FormatTime(mabs(want - s.base) / Agg.rate)..")") or ""
-    Msg(string.format("AGG height set to %d m — but the lift is still at %.0f m: until it creeps here%s the AGG pulls you toward %.0f m, not here. Hold height with your engines until the AGG row turns green",
+    Msg(string.format("AGG height set to %d m — lift still at %.0f m: until it creeps here%s it pulls you toward %.0f m. Hold height on engines until the AGG row is green",
       want, s.base, eta, s.base))
   else
     Msg(string.format("AGG height set to %d m", want))
@@ -5175,41 +6032,42 @@ end
 -- ── Lua chat commands ─────────────────────────────────────────────
 function PrintHelp()
   system.print("── Helmsman v"..VERSION.." ──")
-  system.print("::pos{...}            fly there (or Name ::pos{...})")
-  system.print("goto ::pos{...}       same as pasting")
-  system.print("ap / ap on / ap off   engage / disengage   (Alt+1)")
-  system.print("clear                 clear target         (Alt+2)")
-  system.print("hud                   toggle HUD           (Alt+3)")
-  system.print("hud scale N · hud bottom N · hud shift N · hud opacity N   HUD size / height / sideways / see-through, saved")
-  system.print("hudtheme NAME         cyan amber green red purple white #RRGGBB, saved")
-  system.print("mode / mode flight / mode maneuver       (Alt+4)")
-  system.print("alt / alt N / alt here / alt off         (Alt+7) altitude hold while hand flying: N m above sea level; Alt+7 returns to the last height held (this seat session), alt here = height now")
-  system.print("thrust                engine push in all 6 directions")
-  system.print("landsafety N          landing margin 0.1-1 (lower = gentler), saved")
-  system.print("park                  stop and hold position (Alt+5)")
-  system.print("agg N / agg here      AGG hover height (min "..AGG_MIN.." m, kept on the AGG) · agg = status")
-  system.print("agg on / agg off      AGG on/off (same as Alt+G)")
+  system.print("::pos{...}  fly there (or Name ::pos{...})")
+  system.print("goto ::pos{...}  same as pasting")
+  system.print("ap / ap on / ap off  engage / disengage  (Alt+1)")
+  system.print("clear  clear target  (Alt+2)")
+  system.print("hud  toggle HUD  (Alt+3)")
+  system.print("hud scale N · hud bottom N · hud shift N · hud opacity N  HUD size / height / sideways / see-through, saved")
+  system.print("hudtheme NAME  cyan amber green red purple white #RRGGBB, saved")
+  system.print("mode / mode flight / mode maneuver  (Alt+4)")
+  system.print("arrival air / arrival space  landing on a planet with air: fly into the air, or stop above it (PlanetArrival)")
+  system.print("airlog  air arrival log in chat, a line a second (on/off)")
+  system.print("alt / alt N / alt here / alt off  (Alt+7) height hold while hand flying: N m above sea level, here = now")
+  system.print("thrust  engine push in all 6 directions")
+  system.print("landsafety N  landing margin 0.1-1 (lower = gentler), saved")
+  system.print("park  stop and hold position (Alt+5)")
+  system.print("agg N / agg here  AGG hover height (min "..AGG_MIN.." m, kept on the AGG) · agg = status")
+  system.print("agg on / agg off  AGG on/off (same as Alt+G)")
   system.print("hdg · hdg N/here/off  nose heading · parking heading for this target (or |hdg=N after a ::pos)")
   system.print("rockets · rockets test  rocket status · fire them on the next AP climb (test)")
-  system.print("mass                  mass and safe mass (2:1 rule): engines, hovers, brakes")
-  system.print("planets               nearest atlas bodies, and which one the target is on")
-  system.print("climb log             on/off: a line every 2 s (height, air, speed, angles, lift, drag, engine push)")
-  system.print("autowarp on / off     AP warps by itself when READY to its destination (this session)")
-  system.print("fhud                  fighter-style attitude HUD on/off (Alt+6)")
-  system.print("navinfo [on|off]      AUTOPILOT panel (target, ETA, brake distance)")
-  system.print("farside               test: target the far side of the nearest planet")
-  system.print("ahead [N]             test: target empty space N su off the nose (default 1)")
-  system.print("autolevel on/off      auto-levelling (LEVEL tag shows when active)")
-  system.print("fuel                  every tank: litres / capacity / %")
-  system.print("radar                 radar contacts: size, distance, what DU tells us")
+  system.print("mass  mass and safe mass (2:1 rule): engines, hovers, brakes")
+  system.print("planets  nearest atlas bodies, and which one the target is on")
+  system.print("autowarp on / off  AP warps by itself when READY to its destination (this session)")
+  system.print("fhud  fighter-style attitude HUD on/off (Alt+6)")
+  system.print("navinfo [on|off]  AUTOPILOT panel (target, ETA, brake distance)")
+  system.print("farside  test: target the far side of the nearest planet")
+  system.print("ahead [N]  test: target empty space N su off the nose (default 1)")
+  system.print("autolevel on/off  auto-levelling (LEVEL tag shows when active)")
+  system.print("fuel  every tank: litres / capacity / %")
+  system.print("radar  radar contacts: size, distance, what DU tells us")
   system.print("fueltalents A S R O C fuel talents 0-5: handling atmo/space/rocket, fuel opt, container opt")
-  system.print("engines               list every engine type and its tags")
-  system.print("speed N               AP cruise cap km/h (0 = max)")
-  system.print("stopdist N            stop N metres short of target")
-  system.print("brakes [reset]        brake force DU reports vs what the AP measured")
-  system.print("target                print current target")
-  system.print("links                 list what is linked in each seat slot")
-  system.print("settings              show what is saved on the databank (read only)")
+  system.print("engines  list every engine type and its tags")
+  system.print("speed N  AP cruise cap km/h (0 = max)")
+  system.print("stopdist N  stop N metres short of target")
+  system.print("brakes [reset]  brake force DU reports vs what the AP measured")
+  system.print("target  print current target")
+  system.print("links  list what is linked in each seat slot")
+  system.print("settings  show what is saved on the databank (read only)")
 end
 
 -- Every Lua chat line reaches every running script (seat AND Navigator
@@ -5326,6 +6184,19 @@ function OnInputText(text)
     end
     system.print(string.format("[HELM] %d linked · radars found %d", n, #Radars))
   elseif lo == "park" then if ParkHold then ParkRelease(nil) else ParkEngage() end
+  elseif lo == "airlog" then
+    AirLog = not AirLog and true or false
+    Msg(AirLog and "Air log ON — a line a second (airlog again = off)" or "Air arrival log off")
+  elseif lo == "arrival" or lo:match("^arrival%s") then
+    local m = lo:match("^arrival%s+(%a+)")
+    if m == "atmo" then m = "air" end
+    if m == "air" or m == "space" then
+      PlanetArrival = m
+      Msg(m == "air" and "Planet arrival: AIR — into the air, stop over the spot, then down (this session)"
+                      or "Planet arrival: SPACE — stops above the atmosphere, then straight down (this session)")
+    else
+      Msg("Planet arrival is "..tostring(PlanetArrival or "space"):upper().." — arrival air / arrival space")
+    end
   elseif lo == "alt" or lo:match("^alt%s") then
     local arg = lo:match("^alt%s+(.-)%s*$")
     if arg == "off" then
@@ -5335,14 +6206,14 @@ function OnInputText(text)
       if AltHold then AltHoldOff() else AltHoldSet(nil) end
     else
       local n = tonumber((arg:gsub("[,%s]", ""):gsub("m$", "")))
-      if n then AltHoldSet(n) else Msg("alt N — hold N m above sea level · alt / Alt+7 — on (last height held) / off · alt here — hold this height · alt off") end
+      if n then AltHoldSet(n) else Msg("alt N (m above sea) · alt / Alt+7 on/off · alt here · alt off") end
     end
   elseif lo == "agg" or lo:match("^agg%s") then AggCommand(lo:match("^agg%s+(.-)%s*$"))
   elseif lo == "autowarp" or lo == "autowarp on" or lo == "autowarp off" then
     if not WarpDrive then Msg("No warp drive linked")
     else
       if lo ~= "autowarp" then AutoWarp = (lo == "autowarp on") end
-      Msg(AutoWarp and "Auto-warp ON (this session): the AP warps when the drive is READY and the map's warp destination is where it's going"
+      Msg(AutoWarp and "Auto-warp ON: warps when the drive is READY and the map's warp destination is the AP's"
                     or "Auto-warp off — warp by hand (the AP still carries on after a jump)")
     end
   elseif lo == "mass" then
@@ -5378,14 +6249,6 @@ function OnInputText(text)
       system.print(string.format("[HELM]   Target's body: %s (system %s, id %s), %s away — not the nearest%s",
         AP.surfB.name, tostring(AP.surfB.sys), tostring(AP.surfB.id), FormatDist((pos - AP.surfB.c):len() - AP.surfB.r),
         same > 1 and string.format(" (%d bodies are named %s!)", same, AP.surfB.name) or ""))
-    end
-  elseif lo == "climb log" or lo == "climblog" or lo == "climb log off" then
-    if ClimbLog or lo == "climb log off" then
-      ClimbLog = nil
-      Msg("Climb log off")
-    else
-      ClimbLog = {}
-      Msg("Climb log ON — a line every 2 s (forces in g: 1.00 = the ship's weight here). Stops itself in space · climb log again = off")
     end
   elseif lo == "rockets" or lo == "rockets test" then
     local K = Thrust and Thrust.K or 0
@@ -5489,7 +6352,7 @@ function OnInputText(text)
     if w then Msg("Maneuver: "..w) end
   elseif lo:match("^speed") then
     local n = tonumber(lo:match("^speed%s+([%d%.]+)"))
-    if n then MaxCruiseSpeed = n end
+    if n then MaxCruiseSpeed = n; DbSetNum("sf_cruise", n) end
     Msg("AP cruise cap: "..((MaxCruiseSpeed or 0) > 0 and string.format("%.0f km/h", MaxCruiseSpeed) or "ship max"))
   elseif lo:match("^landsafety") then
     local n = tonumber(lo:match("^landsafety%s+([%d%.]+)"))
@@ -5946,6 +6809,23 @@ function DrawHUD()
       if AP.predMiss then
         row("PREDICTED MISS · AIM SHIFT", FormatDist(AP.predMiss).." · "..FormatDist((AP.aimOff or vec3()):len()))
       end
+      -- Coming in to a planet with air: how far above the air top we are,
+      -- and where the AP will stop (Carl, 1121: wanted to see it coming).
+      do
+        local Ba = AP.surfB
+        if Ba and (Ba.atm or 0) > 0 and not AP.takeoff then
+          local hA = (pos - Ba.c):len() - Ba.atm
+          if hA > 0 then
+            local stopTxt
+            if AP.airLeg then stopTxt = "air arrival"
+            else
+              local sA = (AP.target - Ba.c):len() - Ba.atm
+              stopTxt = sA > 0 and ("stop "..FormatDist(sA).." above") or "into the air"
+            end
+            row("TO AIR · PLAN", FormatDist(hA).." · "..stopTxt)
+          end
+        end
+      end
       if AP.legs and #AP.legs > 1 then row("LEG", AP.leg.." of "..#AP.legs) end
       if (AP.total or 0) > 0 and not AP.takeoff then
         local pct = clamp(1 - mmax(remaining, 0) / mmax(AP.total - StopDist(), 1), 0, 1)
@@ -5969,9 +6849,13 @@ function DrawHUD()
     local f = Fuel[k[1]]
     if f then
       anyFuel = true
-      local right = (f.n > 1 and "low " or "")..(f.over and "~" or "")..string.format("%d%%", math.floor(f.lowPct*100 + 0.5))
+      -- ("+" after, not "~" before: in the HUD font "~100%" read as "-100%" — Carl, 1121)
+      -- ("min", not "low": the lowest tank, read as a warning — Carl, 1122)
+      local right = (f.n > 1 and "min " or "")..string.format("%d%%", math.floor(f.lowPct*100 + 0.5))..(f.over and "+" or "")
       if f.soonest then right = right..'<span style="color:#9aa8b5;font-weight:400"> · '..FormatTime(f.soonest)..'</span>' end
-      row(k[2].." FUEL"..(f.n > 1 and (" ("..f.n..")") or ""), '<span style="color:'..lvlCol(f.lowPct)..'">'..right..'</span>')
+      -- (named: the fuel name takes the place of "FUEL (n)" — added on, it
+      -- wrapped the row onto three lines. The bars still show each tank.)
+      row(FuelName[k[1]] and (k[2].." "..esc(FuelName[k[1]])) or (k[2].." FUEL"..(f.n > 1 and (" ("..f.n..")") or "")), '<span style="color:'..lvlCol(f.lowPct)..'">'..right..'</span>')
       -- One thin bar per tank, size letter above it; bigger tanks get a
       -- wider bar so the row hints at capacity. "+" = above basic tier.
       local WIDTH = { xs = 1, s = 1, m = 1.3, l = 1.7, xl = 2.2, xxl = 2.7 }
@@ -5987,6 +6871,11 @@ function DrawHUD()
     end
   end
   if not anyFuel then add('<div class="nt">No fuel tanks found</div>') end
+  if Zone and Zone.pvp ~= nil then
+    local d = Zone.dist and FormatDist(mabs(Zone.dist)) or "?"
+    row("ZONE", Zone.pvp and '<span style="color:#ff5a5a">PvP SPACE · safe zone '..d..' away</span>'
+                or '<span style="color:#5be37a">SAFE ZONE · edge '..d..'</span>')
+  end
   if #Radars > 0 then
     row("RADAR", ActiveRadar and (RadarContacts.." contact"..(RadarContacts == 1 and "" or "s"))
                  or '<span style="color:#ff5a5a">not operational here</span>')
@@ -6026,71 +6915,85 @@ function DrawHUD()
 end
 
 
--- ── Climb log (chat: climb log) ───────────────────────────────────
--- Every 2 s while on: height, air, speed, nose / path angle, climb rate,
--- and the forces in g (local gravity): lift and drag from DU's air
--- reading, engine push worked out from what's left (measured speed change
--- − gravity − air), next to the push DU reports for the forward engines.
--- To learn how big ships really climb out (Carl: they need speed first,
--- then ~20° at most, or they don't reach space). Stops itself in space.
-ClimbLog = nil
-function ClimbLogTick()
-  local L = ClimbLog
-  if not L then return end
-  local tN = now()
-  local pos = vec3(construct.getWorldPosition())
-  local vel = vec3(construct.getWorldVelocity())
-  if L.t and tN - L.t < 2 then return end
-  local B = NearestBody(pos)
-  local gv = vec3(core.getWorldGravity())
-  local glen = mmax(gv:len(), 0.01)
-  local upW = B and norm(pos - B.c) or (gv:len() > 0.01 and -gv / gv:len() or vec3(construct.getWorldOrientationUp()))
-  local dens = unit.getAtmosphereDensity() or 0
-  local fwd = vec3(construct.getWorldOrientationForward())
-  local speed = vel:len()
-  local vUp = vel:dot(upW)
-  local nose = math.deg(math.asin(clamp(fwd:dot(upW), -1, 1)))
-  local path = speed > 1 and math.deg(math.asin(clamp(vUp / speed, -1, 1))) or 0
-  local alt = B and ((pos - B.c):len() - B.r) or 0
-  local okA, air = pcall(construct.getWorldAirFrictionAcceleration)
-  air = okA and air and vec3(air) or vec3()
-  local lift, drag = 0, 0
-  if speed > 1 then
-    local vh = vel / speed
-    drag = -air:dot(vh)
-    local u = upW - vh * upW:dot(vh)                 -- "up", square to the path
-    if u:len() > 0.01 then lift = air:dot(u / u:len()) end
-  end
-  local txt
-  if L.t and L.v then
-    local dt = tN - L.t
-    local acc = (vel - L.v) / dt                     -- what really happened
-    local eng = acc - gv - air                       -- the rest: engines (+ brakes)
-    local dSpd = (speed - L.v:len()) / dt
-    local mass = mmax(construct.getMass(), 1)
-    local duF = (MaxThrustN or 0) / (mass * glen)
-    local thr = "?"
-    if AP.active then thr = "AP"
+-- ── PvP / safe zone (Carl, 1122) ──────────────────────────────────
+-- HUD row (SYSTEMS) + a popup and chat line when crossing in either
+-- direction, by hand or on the AP. Warns only — never changes the route.
+Zone = {}
+function PvPTick()
+  local f = construct.isInPvPZone   -- (the name ArchHUD reads; 1043 guessed isInPvp — no row)
+  if not f then return end
+  local okP, pvp = pcall(f)
+  if not okP or pvp == nil then return end
+  pvp = pvp == true or pvp == 1
+  local okD, d = pcall(construct.getDistanceToSafeZone)
+  Zone.dist = (okD and type(d) == "number") and d or nil
+  if Zone.pvp ~= nil and pvp ~= Zone.pvp then
+    if pvp then
+      ShowAlert("PvP SPACE", "You've left the safe zone — other players can attack here", "#ff3b3b", 10)
+      Msg("Entered PvP space — left the safe zone")
     else
-      local okT, tv = pcall(function() return Nav.axisCommandManager:getThrottleCommand(axisCommandId.longitudinal) end)
-      if okT and type(tv) == "number" then thr = string.format("%.0f%%", tv * 100) end
+      ShowAlert("SAFE ZONE", "Back in the safe zone", "#5be37a", 6)
+      Msg("Back in the safe zone")
     end
-    local okB, burn = pcall(construct.getFrictionBurnSpeed)
-    burn = (okB and type(burn) == "number") and burn or 0
-    txt = string.format("[CLIMB] %.2f km · air %.0f%% · %.0f km/h (burn %.0f) · nose %.0f° path %.0f° · up %.0f m/s · speed %+.1f m/s² · lift %.2f g · drag %.2f g · engines %.2f g (DU says %.2f g) · throttle %s · brake %.0f%%",
-      alt / 1000, dens * 100, speed * 3.6, burn * 3.6, nose, path, vUp, dSpd,
-      lift / glen, drag / glen, eng:dot(fwd) / glen, duF, thr, (AP.brake or 0) * 100)
   end
-  L.t, L.v = tN, vel
-  if txt and dens > 0.0001 and ThinAirClimb() then txt = txt.." · burn cap off (under 2% air, climbing)" end
-  if txt then system.print(txt) end
-  L.n = (L.n or 0) + 1
-  if dens <= 0.0001 and L.n > 1 then
-    if (L.outN or 0) >= 2 then
-      ClimbLog = nil
-      Msg(string.format("Climb log: out of the air at %.1f km — log off", alt / 1000))
-    else L.outN = (L.outN or 0) + 1 end
+  Zone.pvp = pvp
+end
+
+-- Air arrival log (chat "airlog", session only): one line a second
+-- while diving in (SPACE) and for the first 90 s after the hand-over
+-- (AIR), so a run can be read back from the chat (Carl, 1122).
+AirLog = false
+function AirLogTick()
+  if not AirLog or not AP.active then return end
+  local tN = now()
+  if AirLog ~= true and tN - AirLog < 1 then return end
+  local pos, vel = vec3(construct.getWorldPosition()), vec3(construct.getWorldVelocity())
+  local T = AP.takeoff
+  -- (take-off to space / to a target off any planet: log the climb too —
+  -- Carl, 1125: "not getting anything with airlog on")
+  local B = (T and T.B) or AP.surfB
+  if not B then return end
+  local up = norm(pos - B.c)
+  local hTop = (pos - B.c):len() - (B.atm or B.r)
+  local kmh, sink = vel:len() * 3.6, -vel:dot(up)
+  local nose = math.deg(math.asin(clamp(vec3(construct.getWorldOrientationForward()):dot(up), -1, 1)))
+  local line
+  if AP.insert then
+    local dI = (AP.target - pos):len()
+    if dI > 300000 then return end                       -- (only the last 300 km)
+    line = string.format("INSERT · %s to the edge point · %.0f km/h (there ≤ %.0f) · want %.0f km/h · %s %s air top · %s",
+      FormatDist(dI), kmh, AP.insert.v * 3.6, (AP.vDes or 0) * 3.6,
+      FormatDist(mabs(hTop)), hTop >= 0 and "over" or "under", AP.phase or "?")
+  elseif AP.orbit and AP.orbit.air then
+    line = string.format("HOP · %s round to the spot · %.0f km/h (want %.0f) · %s over air top · sink %.0f · nose %+.0f°",
+      FormatDist(AP.remaining or 0), kmh, (AP.vDes or 0) * 3.6, FormatDist(hTop), sink, nose)
+  elseif AP.swPt and AP.swV and not AP.airLeg then
+    if (AP.swPt - pos):len() > 300000 then return end    -- (only the last 300 km)
+    line = string.format("CORNER · %s to the final leg · %.0f km/h (there ≤ %.0f) · want %.0f km/h · %s %s air top · %s",
+      FormatDist((AP.swPt - pos):len()), kmh, AP.swV * 3.6, (AP.vDes or 0) * 3.6,
+      FormatDist(mabs(hTop)), hTop >= 0 and "over" or "under", AP.phase or "?")
+  elseif AP.airWait and not AP.airLeg and not AP.airNo then
+    line = string.format("WAIT lining up · path %.0f° off the glide · %.0f km/h · %s %s air top · %s",
+      AP.airWait, vel:len() * 3.6, FormatDist(mabs(hTop)), hTop >= 0 and "over" or "under", AP.phase or "?")
+  elseif AP.airLeg and AP.legs then
+    line = string.format("SPACE %s · %s to entry · %s %s air top · %.0f km/h sink %.0f · nose %+.0f° · want %.0f km/h · %s",
+      AP.airGlide and "30° glide" or "straight", FormatDist((AP.legs[AP.leg] - pos):len()), FormatDist(mabs(hTop)), hTop >= 0 and "over" or "under",
+      kmh, sink, nose, (AP.vDes or 0) * 3.6, AP.phase or "?")
+  -- (also trips inside the air, start to finish — Carl, Starduster: a
+  -- take-off in the air logged nothing)
+  elseif T and ((T.fromAir and tN - T.fromAir < 90) or T.atmo) then
+    line = string.format("AIR %s · %s (aim %s) · %.0f km/h sink %.0f · nose %+.0f° (cmd %+.0f°) · push %.1f brake %.0f%% · %s to go · track %+.0f°",
+      T.phase or "?", FormatDist((pos - B.c):len() - B.r), FormatDist((T.holdR or T.cruiseR or B.r) - B.r),
+      kmh, sink, nose, math.deg(T.pc or 0), AP.accel or 0, (AP.brake or 0) * 100,
+      FormatDist(AP.remaining or 0), AP.trackErr or 0)
+  elseif T then
+    line = string.format("CLIMB %s · %s up · %.0f km/h · climbing %.0f m/s · nose %+.0f° · push %.1f brake %.0f%% · air %.0f%%",
+      T.phase or "?", FormatDist((pos - B.c):len() - B.r), kmh, -sink, nose, AP.accel or 0, (AP.brake or 0) * 100,
+      (unit.getAtmosphereDensity() or 0) * 100)
+  elseif AP.descent then
+    line = AP.dLog
   end
+  if line then system.print("[AIR] "..line); AirLog = tN end
 end
 
 function FlightTick(id)
@@ -6104,14 +7007,18 @@ function FlightTick(id)
     TeleDown()       -- learns which telemeters point down (a hit straight below)
     if NavDB then NavKind = BankKind(NavDB) end   -- blank bank → hud once Navigator sends
     ReadFuel()
+    if #LinkedTanks > 0 then FuelNameTick() end
     UpdateRadar()
     ReadWarp()
     AutoWarpTick()
     AggTick()
     PollNavDB()
     APAdvanceLegs()
+    AirArrivalCheck()
+    AirCornerPlan()
+    PvPTick()
     PredictCorrect()
-    ClimbLogTick()
+    AirLogTick()
   end
 end
 
@@ -6176,6 +7083,7 @@ system.print("[HELM] Helmsman v"..VERSION.." (build "..BUILD..")"..
   "  |  radars="..#Radars..(#Switches > 0 and ("  |  switches="..#Switches) or "")..
   "  |  warp="..(WarpDrive and "OK" or "none"))
 ScanFuelTanks()
+ScanLinkedTanks()
 ReadFuel()
 system.print(string.format("[HELM] %d fuel tanks read (no links needed) · talents %d/%d/%d/%d/%d%s", #FuelTankList,
   TankH.atmo, TankH.space, TankH.rocket, FuelTankOptimization, ContainerOptimization,
@@ -6185,7 +7093,7 @@ UpdateRadar()
 ReadWarp()
 if WarpDrive then pcall(function() WarpDrive.hideWidget() end) end   -- HUD shows warp instead
 if #GroundEngines == 0 then
-  system.print("[HELM] Tip: link a vertical booster or hover engine to the seat for fast landings (it reads ground distance)")
+  system.print("[HELM] Tip: link a hover or vertical booster to the seat for fast landings")
 end
 PrintThrust()
 LandingReport()   -- landing speed this ship can stop from / warning if it can barely hold itself up

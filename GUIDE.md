@@ -16,9 +16,9 @@ The autopilot turns toward the target, burns, cruises and brakes to a full stop.
 Coming in to a planet, the braking plan counts all the speed gravity will add between the ship and the stop point, so ships with weak brakes start slowing early enough. Climbing up to the stop point, it counts gravity's help instead, so it doesn't stop short.
 
 ### Take-off (Alt+1 on the ground or in the air)
-1. **LIFT:** hovers / vertical boosters lift the ship to hover height, as G does, with the brakes held. If they can't get it there, the take-off stops with a NOT ENOUGH LIFT popup and the ship keeps hovering. A heavy ship whose hovers reach at least 60% of the hover height (and 4 m) carries on, with a note.
+1. **LIFT:** hovers / vertical boosters lift the ship toward hover height, as G does, with the brakes held. At 10 m up it starts lining up while they keep rising. If they can't get it there, the take-off stops with a NOT ENOUGH LIFT popup and the ship keeps hovering. A heavy ship whose hovers reach at least 60% of the hover height (and 4 m) carries on, with a note.
 2. **LINE UP:** brakes on, the ship turns level toward the destination. A take-off that starts already hovering also holds the brakes until it faces the right way. With a radar linked, it then checks straight ahead: a construct within about 250 m in front, at about your height, holds the take-off here with a CONSTRUCT AHEAD popup. Fly clear by hand, or press Alt+1 to go anyway.
-3. **CLIMB:** main engines. It starts with about 3 s of full throttle against the brakes, so the engines spool up before it sets off. The nose only comes up as forward speed builds, so the ship is never steep and slow. The climb angle comes from the push the engines really give, measured as it climbs (DU's own figure is for thick air), up to `MaxClimbAngle`. **Speed first:** if the ship keeps losing speed in the air, the nose comes down until the speed builds again. At the speed cap with the brakes taking the spare push, the nose goes up instead, so that push goes into height. Speed stays under 85% of the burn speed until the last 2% of air. If a heavy ship struggles and has rockets, the autopilot fires them and turns them off again near the burn speed or once it's climbing well.
+3. **CLIMB:** main engines. It starts with about 7 s of full throttle against the brakes, so the engines spool up before it sets off. The nose only comes up as forward speed builds, so the ship is never steep and slow. The climb angle comes from the push the engines really give, measured as it climbs (DU's own figure is for thick air), up to `MaxClimbAngle`. **Speed first:** if the ship keeps losing speed in the air, the nose comes down until the speed builds again. At the speed cap with the brakes taking the spare push, the nose goes up instead, so that push goes into height. Speed stays under 85% of the burn speed until the last 2% of air. If a heavy ship struggles and has rockets, the autopilot fires them and turns them off again near the burn speed or once it's climbing well.
 4. **Can't climb any higher:** a trip in the atmosphere cruises a little below the height it reached. A trip heading for space to a spot on the **same planet** shows STAYING IN THE AIR and flies the rest as a trip in the air (at `AtmoCruiseHeight`, or lower if that's too high for the ship). A trip to another planet shows CAN'T REACH SPACE so you can take over.
 5. Turns are flown like a plane: heading changes round the vertical only, banking into the turn at speed. A target well to the side or behind starts a banked **TURN** that keeps flying speed. If the ship can't come round, the autopilot lands where it is with a CAN'T TURN popup (a flat turn would stall a ship that isn't hovering).
 6. Once out of the atmosphere, the space autopilot takes over. If it's already above the air near the spot, it stays at about that height over the spot instead of climbing to the usual stop point outside the atmosphere.
@@ -31,6 +31,8 @@ The autopilot flies to a point straight above the spot, outside the atmosphere a
 - **Landing:** the normal landing sets you down and reports the touchdown speed and how far from the mark it landed.
 
 Brake at any time stops it; Alt+1 above the spot carries on down. AutoLand off: it stops above and waits for G.
+
+**Air arrival** (`PlanetArrival` = `air` or `atmo`, or `arrival air` in chat for this session): on a planet with an atmosphere, instead of stopping above the air, the autopilot glides into it, never steeper than 30°, so the wings have forward speed to catch the air. If the spot is round the far side of the planet, the ship comes in along the planet’s edge instead of rounding it with corners: it arrives at the edge at about orbital speed, goes round toward the spot at the orbit hop height, then glides down (about 15°) to reach the air 20 km before the spot. If the spot is in sight on the way in, then on the last leg, once a 30° glide from where the ship is would reach the air at least 12 km before the spot, it aims for a point just inside the air top (up to 20 km before the spot; the TO AIR row shows `air arrival`). Either way it slows to get there under the burn speed. If the ship is coming in too steeply for that (straight down onto the spot), it uses the normal stop above the air instead. As soon as it's in the air it flies the rest like an atmosphere trip: level off at the cruise height (`AtmoCruiseHeight`, or lower if it's already below it), slow with the nose level, stop over the spot, then the normal descent and landing. The default (`space`) is the stop above the atmosphere described above. To see what it's doing, type `airlog` in chat: it prints a line a second while diving in and for 90 s after it's in the air (`airlog` again turns it off).
 
 **Trip done:** a landing within 300 m of the spot, or a stop at a target in space, clears the target ("Trip done — target cleared"), so sitting down again doesn't bring back a trip you've finished. A saved target you're already at when you sit down is dropped too, and so is a Navigator destination you're already at while landed.
 
@@ -62,21 +64,23 @@ The script checks how much thrust the ship has in each of the six directions. Th
 
 ## Optional features
 
-- **Fuel (no links needed):** every fuel tank is read through the core. The HUD shows a row per fuel type (ATMO / SPACE / ROCKET) with % and a bar: green above 50%, amber from 20 to 50%, red below 20%. Set the tank owner's talents once with `fueltalents A S R O C` (atmo, space and rocket tank handling, fuel tank optimization, container optimization, each 0-5); they're saved to the databank and are also parameters. A `~` before the % means a tank holds more than those talents allow, so they're set too low. `fuel` lists every tank.
+- **Fuel (no links needed):** every fuel tank is read through the core. The HUD shows a row per fuel type (ATMO / SPACE / ROCKET) with % and a bar per tank (with more than one tank, `min 90%` is the emptiest tank): green above 50%, amber from 20 to 50%, red below 20%. Set the tank owner's talents once with `fueltalents A S R O C` (atmo, space and rocket tank handling, fuel tank optimization, container optimization, each 0-5); they're saved to the databank and are also parameters. To see which fuel is in the tanks (for example Kergon-X1), link one tank of that type to the seat: its fuel name shows on that row (SPACE Kergon-X1) after about 5 seconds. Only linked tanks can tell; the levels still come from every tank. A `+` after the % means a tank holds more than those talents allow, so they're set too low. `fuel` lists every tank.
 - **Radar (link by hand):** an atmo radar, a space radar, or both. DU's radar widget is shown for whichever works where you are.
+- **PvP / safe zone:** the SYSTEMS panel has a ZONE row: green `SAFE ZONE · edge 120 km` inside the safe zone, red `PvP SPACE · safe zone 340 km away` outside it. Crossing either way shows a popup and a chat line, whether you or the autopilot is flying. It only warns; the route never changes.
 - **Collision warning:** a contact on or near your path shows above the HUD: amber `CONTACT ON PATH`, red `COLLISION — BRAKE NOW` when the brakes alone can no longer stop you short of it. It never takes over a ship you're flying yourself.
 - **Autopilot obstacle stop (`CollisionStop`):** when the autopilot is flying and a contact is on its path, it stops about 50 m before the warning zone and hands back to you. Fly round it, or press Alt+1 to carry on anyway. If the contact moves off the path, the autopilot continues by itself. It never steers round anything. Docked ships (an AGG elevator, for example) are ignored.
 - **Manual switches (link by hand):** a switch linked to the seat turns on when you sit down and off when you get up, for cabin automation (doors, force fields, lights).
 - **Anti-grav generator:** Alt+G or `agg on` / `agg off`. `agg 2500` sets the hover height (1,000 m or more), `agg here` sets it to your current altitude, `agg` prints the status. The SYSTEMS panel shows an AGG row: grey off, amber while the lift creeps to a new height, green holding, red when no pulsors are linked. The AGG holds the ship at the **lift point**, so set the height, wait for green, then fly up to it. Helmsman never turns the AGG off by itself; only Alt+G or `agg off` does.
 - **AGG trips:** with the AGG on, sending the autopilot to a spot on the planet you're on makes it **stay in the air** at the AGG height over the spot and hold there, instead of landing. If the AGG height clears the planet's highest ground, it flies the whole trip at that height. Arriving from space or another planet with the AGG on, the descent stops at the AGG height over the spot. The chat says which it will do and why.
 - **Warp drive:** a WARP line shows the drive's status, destination, distance and warp cells. Jump with DU's warp key as usual. If the autopilot was flying when the warp started, it carries on after the jump (brake during the warp to cancel that).
-- **Auto-warp (opt-in, `AutoWarp`):** set the warp destination on the map (scripts can't pick it). When it's where the autopilot is going and the drive reads READY, the autopilot warps by itself, then carries on. The WARP row shows AUTO (green) or why not (amber). Live: `autowarp on/off`.
+- **Auto-warp (on by default, `AutoWarp`):** set the warp destination on the map (scripts can't pick it). When it's where the autopilot is going and the drive reads READY, the autopilot warps by itself, then carries on. No warp destination on the map = no warp. The WARP row shows AUTO (green) or why not (amber). Turn it off with `autowarp off` (this session) or untick `AutoWarp`.
 - **Safe mass:** while landed or stopped, the FLIGHT panel shows `MASS · SAFE`: mass now, the safe mass, and what limits it. Safe mass is half of what the atmo engines, space engines, hovers or brakes could hold against gravity here (2:1), and the lowest counts. Amber within 10%, red when over. `mass` lists all four.
 - **Rockets:** B fires and stops them by hand, with a red ROCKETS tag on the HUD. In an autopilot climb that's struggling, the autopilot fires them itself. `rockets test` makes the next climb fire them for up to 15 s.
 
 ## Emergency control unit (ECU)
 `Helmsman_ECU.conf` takes over when you leave the seat while flying. Copy it to `...\autoconf\custom\`, then right-click the ECU → *Advanced* → *Run custom autoconfigure* → **Helmsman ECU**. It links the core, a hover or vertical booster and a telemeter by itself. You can also link the databank you share with Helmsman by hand: the ECU then knows straight away that the telemeter points down.
 - **Near a planet:** levels the ship, stops any drift, and hovers at `HoverHeight` over ground or water. From high up it falls no faster than `MaxFall` until the hovers see something. With a telemeter pointing down it can fall faster (up to `MaxFallTele`) and still slow down in time.
+- **Land instead of hover:** set the ECU's `HoverHeight` to **0**. It catches the ship at 10 m as usual, then lands on the ground and switches off. Over water it hovers 10 m above it instead of sinking.
 - **Under water:** holds that exact spot with the engines, hovers and boosters.
 - **In space:** brakes to a stop.
 - **Fuel:** every minute it prints how long the fuel will last. When the tanks feeding the running engines have less than `LandMinutes` left, it lands and switches off.
@@ -84,7 +88,7 @@ The script checks how much thrust the ship has in each of the six directions. Th
 
 ## Settings (Edit Lua Parameters)
 
-The HUD look (theme, scale, position, opacity), Flight HUD / nav info / AutoLevel, LandSafety and the fuel talents are saved on the databank, so a new paste keeps them: a parameter left at its default uses the saved value. DU's parameter menu always shows the defaults, so type `settings` to see what's actually saved and in use.
+The HUD look (theme, scale, position, opacity), Flight HUD / nav info / AutoLevel, LandSafety and the fuel talents are saved on the databank, so a new paste keeps them: a parameter left at its default uses the saved value, and a parameter set to anything else replaces the saved value every time you sit down. To change a saved value, leave its parameter at the default and use the chat command (for the fuel talents: set all five parameters to 0, then `fueltalents A S R O C`). DU's parameter menu always shows the defaults, so type `settings` to see what's actually saved and in use.
 
 | Parameter | Default | Meaning |
 |---|---|---|
@@ -100,6 +104,7 @@ The HUD look (theme, scale, position, opacity), Flight HUD / nav info / AutoLeve
 | HoverHeight | 10 | Hover height (m) after pressing G |
 | AutoLand | true | Surface targets: descend and land. Off = stop above and wait for G |
 | PlanetTrips | atmo | Same-planet trips: `atmo` = in the air, `orbit` = via space, `auto` = air up to AtmoHopMax |
+| PlanetArrival | space | Arriving at a spot on a planet with air: `space` = stop above the atmosphere, then straight down; `air` (or `atmo`) = fly into the air and stop over the spot at the cruise height. Live: `arrival air` / `arrival space` |
 | AtmoHopMax | 100 | `auto` only: furthest trip (km) that stays in the air |
 | AtmoCruiseHeight | 3000 | Cruise altitude (m above sea level) for trips in the air; raised over terrain and buildings |
 | MaxClimbAngle | 45 | Steepest take-off climb, degrees (10-60). Weaker ships pick a gentler angle themselves |
@@ -110,7 +115,7 @@ The HUD look (theme, scale, position, opacity), Flight HUD / nav info / AutoLeve
 | TouchdownSpeed | 15 | Landing speed (km/h) for the last 2 m |
 | CollisionWarn | true | Radar collision warning on the HUD |
 | CollisionStop | true | Autopilot stops short of a radar contact on its path |
-| AutoWarp | false | Opt-in auto-warp (see above). Live: `autowarp on/off` |
+| AutoWarp | true | Auto-warp (see above). Live: `autowarp on/off` |
 | HudTheme | cyan | cyan, amber, green, red, purple, white, or `#RRGGBB`. Saved: while this is left at `cyan`, the saved colour is used, so a bought ship may show its old owner's colour. `hudtheme NAME` changes it (`hudtheme cyan` for the default) |
 | HudOpacity | 0.9 | Panel opacity 0.3-1. `hud opacity N`, saved |
 | HudScale / HudShift / HudBottom | 1 / 0 / 7 | Size, sideways nudge (% of screen, positive = right), height from the bottom (% of screen). `hud scale N`, `hud shift N`, `hud bottom N`, saved |
@@ -131,14 +136,14 @@ The HUD look (theme, scale, position, opacity), Flight HUD / nav info / AutoLeve
 Servers can have different planets. Helmsman uses the atlas to turn `::pos{}` coordinates into positions and to route round planets, so it needs the right atlas for your server.
 
 1. Put the server's atlas file in `Game\data\lua\autoconf\custom\` (`Game\data\lua\` also works).
-2. Right-click the seat → *Advanced* → *Edit Lua Parameters* → set **CustomAtlas** to the file name without `.lua`.
+2. Right-click the seat → *Advanced* → *Edit Lua Parameters* → set **CustomAtlas** to the file name without `.lua`. A file named `atlas.lua` in `autoconf\custom\` needs no setting: the default `atlas` looks there first, then uses the game's own.
 3. Restart the seat. The console line shows which atlas loaded and how many bodies it has. If the file isn't found, it warns and uses the game's default.
 
 This is the same parameter and lookup as Navigator's `CustomAtlas`, so one atlas file serves both. Helmsman also guards against two kinds of atlas error seen in the wild: it works out each body's gravity from its surface gravity and radius (some custom atlases have wrong `GM` values), and it ignores a highest-ground figure of zero or below (the game's own atlas says −42 m for Alioth Moon 4).
 
 ## For ship builders (DRM)
 
-Every setting is an export parameter, including the atlas, so owners can change them through *Edit Lua Parameters* on a DRM-protected seat. The paste install finds linked elements by class, so no link order is needed. Chat commands like `speed` and `stopdist` only change the current session.
+Every setting is an export parameter, including the atlas, so owners can change them through *Edit Lua Parameters* on a DRM-protected seat. The paste install finds linked elements by class, so no link order is needed. Chat commands like `stopdist` only change the current session; `speed` is saved on the databank and kept after a relog (`speed 0` = the ship’s max again).
 
 ## Navigator databank keys
 
@@ -156,7 +161,7 @@ Every physics tick it works out a **desired velocity**: toward the target, at th
 ## Building from source
 
 ```
-node build.js          # dist/Helmsman_v1.0.3.txt and .conf, comments stripped
+node build.js          # dist/Helmsman_v1.0.4.txt and .conf, comments stripped
 node build.js --full   # the same with all comments, for reading
 ```
 
