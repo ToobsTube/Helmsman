@@ -132,7 +132,7 @@ function stripLua(code) {
       continue;
     }
     // Spaces next to punctuation go too ("x = f(a, b)" → "x=f(a,b)"):
-    // DU refuses a paste over its size limit (Carl, 1121: 211 KB failed).
+    // DU refuses a paste over its size limit (Toobs, 1121: 211 KB failed).
     // Never inside strings or --export lines (both copied above), and
     // never where joining would make "[[" / "[=" (a long bracket).
     if (c === ' ') {
@@ -202,7 +202,7 @@ const FULL = process.argv.includes('--full');
 const handlers = parseHandlers(lua.replace(/BUILD(\s*)=(\s*)"dev"/, `BUILD$1=$2"${STAMP}"`));
 if (!FULL) for (const h of handlers) h.code = stripLua(h.code);
 // Short names for the two most-called library functions (~4 KB off the
-// paste, Carl 1122: keep well under DU's size limit). Code only — strings
+// paste, Toobs 1122: keep well under DU's size limit). Code only — strings
 // and --export lines are left alone. Defined first thing in onStart; every
 // handler shares the same globals.
 if (!FULL) {
@@ -225,7 +225,7 @@ if (!FULL) {
   ls.splice(at, 0, 'SF,SP=string.format,system.print');
   start.code = ls.join('\n');
   // Shorter names (~22 KB off): a server dropped the 192k-char paste from
-  // seats overnight while the 174k one stayed (Carl 1124). Needs luaparse:
+  // seats overnight while the 174k one stayed (Toobs 1124). Needs luaparse:
   // `npm i luaparse` here, or the copy inside a global @wolfe-labs/du-luac.
   let lp;
   for (const p of ['luaparse', path.join(require('child_process').execSync('npm root -g').toString().trim(), '@wolfe-labs', 'du-luac', 'node_modules', 'luaparse')]) {

@@ -82,7 +82,7 @@ The script checks how much thrust the ship has in each of the six directions. Th
 - **Near a planet:** levels the ship, stops any drift, and hovers at `HoverHeight` over ground or water. From high up it falls no faster than `MaxFall` until the hovers see something. With a telemeter pointing down it can fall faster (up to `MaxFallTele`) and still slow down in time.
 - **Land instead of hover:** set the ECU's `HoverHeight` to **0**. It catches the ship at 10 m as usual, then lands on the ground and switches off. Over water it hovers 10 m above it instead of sinking.
 - **Under water:** holds that exact spot with the engines, hovers and boosters.
-- **In space:** brakes to a stop.
+- **In space:** brakes to a stop and keeps the brakes held while it is in charge.
 - **Fuel:** every minute it prints how long the fuel will last. When the tanks feeding the running engines have less than `LandMinutes` left, it lands and switches off.
 - When it takes over it prints what it found linked. It never touches the AGG.
 
