@@ -155,14 +155,14 @@ function stripLua(code) {
   return out.split('\n').map(l => l.trim()).filter(l => l !== '').join('\n');
 }
 
-function buildConf(handlers) {
+function buildConf(handlers, name = NAME) {
   const indent = (code, n) => code.split('\n').map(l => (l.trim() === '' ? '' : ' '.repeat(n) + l)).join('\n');
   const bySlot = new Map();
   for (const h of handlers) {
     if (!bySlot.has(h.slot)) bySlot.set(h.slot, []);
     bySlot.get(h.slot).push(h);
   }
-  let out = `name: ${NAME}\nslots:\n`;
+  let out = `name: ${name}\nslots:\n`;
   for (const [name, def] of CONF_SLOTS) {
     out += `  ${name}:\n`;
     for (const [k, v] of Object.entries(def)) out += `    ${k}: ${v}\n`;
@@ -248,5 +248,5 @@ for (const [file, text] of [[OUT_JSON, buildJson(handlers)], [OUT_CONF, buildCon
 // Local extras (not in the repo): build-sr.js, if present, makes more files
 // from the same handlers.
 if (fs.existsSync(path.join(__dirname, 'build-sr.js'))) {
-  require('./build-sr.js')({ handlers, buildJson, VERSION, STAMP, fs, path });
+  require('./build-sr.js')({ handlers, buildJson, buildConf, VERSION, STAMP, fs, path });
 }

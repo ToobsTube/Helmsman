@@ -39,6 +39,9 @@ Download the files from the **Releases** page: `Helmsman_v1.0.5.txt`, `Helmsman_
    - **Linked automatically:** core, anti-grav generator, vertical boosters, hovers, telemeter, warp drive.
    - **Link by hand afterwards** (only the ones you use): the databank shared with Navigator, radar(s), manual switch(es). Fuel tanks need no links.
 
+### Option C: servers with ScriptRepo (The Consortium)
+On a server running the ScriptRepo mod, `Helmsman_ScriptRepo_v1.0.5.txt` (paste) or `Helmsman_ScriptRepo_v1.0.5.conf` (autoconfigure) loads Helmsman and the server's atlas from the server, so updates arrive by themselves at your next login. Link the databank and radar(s) **before** running the autoconfigure. Details in the [guide](GUIDE.md#servers-with-scriptrepo-the-consortium).
+
 Either way, sit down and check the Lua console:
 
 `[HELM] Helmsman v1.0.5 (build …) | atlas=atlas (N bodies) | databank=Navigator HUD bank | antigrav=OK | ground sensors=1 | telemeter=pointing down | radars=1 | warp=OK`

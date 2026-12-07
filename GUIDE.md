@@ -145,6 +145,18 @@ Servers can have different planets. Helmsman uses the atlas to turn `::pos{}` co
 
 This is the same parameter and lookup as Navigator's `CustomAtlas`, so one atlas file serves both. Helmsman also guards against two kinds of atlas error seen in the wild: it works out each body's gravity from its surface gravity and radius (some custom atlases have wrong `GM` values), and it ignores a highest-ground figure of zero or below (the game's own atlas says −42 m for Alioth Moon 4).
 
+## Servers with ScriptRepo (The Consortium)
+
+The Consortium runs ScriptRepo, a script library on the server. With it, Helmsman and the server's atlas come from the server instead of from files on your PC, so you never need to download a new version: updates arrive at your next login.
+
+- **Paste:** `Helmsman_ScriptRepo_v1.0.5.txt`, the same way as the normal paste. Link the parts as usual.
+- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.5.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
+- When you sit down: `Loading Helmsman from ScriptRepo (toobstube/helmsman)...`, then the usual startup line. Without an answer from the server it starts the copy it received at login and says so.
+- **Atlas:** `CustomAtlas` is `toobstube/atlas`, the server's atlas from ScriptRepo: no atlas file needed. Set it to a file name or `atlas` to use a file instead.
+- Parameters work as usual in *Edit Lua Parameters*, and settings are kept on the databank.
+- If links or the radar act strangely after setting up a seat, log out and back in.
+- On a server without ScriptRepo the loader says so: use the normal paste there.
+
 ## For ship builders (DRM)
 
 Every setting is an export parameter, including the atlas, so owners can change them through *Edit Lua Parameters* on a DRM-protected seat. The paste install finds linked elements by class, so no link order is needed. Chat commands like `stopdist` only change the current session; `speed` is saved on the databank and kept after a relog (`speed 0` = the ship’s max again).
