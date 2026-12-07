@@ -34,6 +34,8 @@ Brake at any time stops it; Alt+1 above the spot carries on down. AutoLand off: 
 
 **Air arrival** (`PlanetArrival` = `air` or `atmo`, or `arrival air` in chat for this session): on a planet with an atmosphere, instead of stopping above the air, the autopilot glides into it, never steeper than 30°, so the wings have forward speed to catch the air. If the spot is round the far side of the planet, the ship comes in along the planet’s edge instead of rounding it with corners: it arrives at the edge at about orbital speed, goes round toward the spot at the orbit hop height, then glides down (about 15°) to reach the air 20 km before the spot. If the spot is in sight on the way in, then on the last leg, once a 30° glide from where the ship is would reach the air at least 12 km before the spot, it aims for a point just inside the air top (up to 20 km before the spot; the TO AIR row shows `air arrival`). Either way it slows to get there under the burn speed. If the ship is coming in too steeply for that (straight down onto the spot), it uses the normal stop above the air instead. As soon as it's in the air it flies the rest like an atmosphere trip: level off at the cruise height (`AtmoCruiseHeight`, or lower if it's already below it), slow with the nose level, stop over the spot, then the normal descent and landing. The default (`space`) is the stop above the atmosphere described above. To see what it's doing, type `airlog` in chat: it prints a line a second while diving in and for 90 s after it's in the air (`airlog` again turns it off).
 
+**Heavy ships and air arrivals:** an air arrival needs engines and brakes strong enough to hold the ship's height at orbital speed and slow it down at the air top. A ship loaded past its safe mass (the `mass` command; the FLIGHT panel shows it red) may sink into the air too fast and take damage. When you engage the autopilot with an air arrival planned and the ship is over its safe mass, Helmsman warns you. Use `space` (or `arrival space` in chat for this trip) for heavy loads.
+
 **Trip done:** a landing within 300 m of the spot, or a stop at a target in space, clears the target ("Trip done — target cleared"), so sitting down again doesn't bring back a trip you've finished. A saved target you're already at when you sit down is dropped too, and so is a Navigator destination you're already at while landed.
 
 ### Trips on the same planet
@@ -69,6 +71,7 @@ The script checks how much thrust the ship has in each of the six directions. Th
 - **PvP / safe zone:** the SYSTEMS panel has a ZONE row: green `SAFE ZONE · edge 120 km` inside the safe zone, red `PvP SPACE · safe zone 340 km away` outside it. Crossing either way shows a popup and a chat line, whether you or the autopilot is flying. It only warns; the route never changes.
 - **Collision warning:** a contact on or near your path shows above the HUD: amber `CONTACT ON PATH`, red `COLLISION — BRAKE NOW` when the brakes alone can no longer stop you short of it. It never takes over a ship you're flying yourself.
 - **Autopilot obstacle stop (`CollisionStop`):** when the autopilot is flying and a contact is on its path, it stops about 50 m before the warning zone and hands back to you. Fly round it, or press Alt+1 to carry on anyway. If the contact moves off the path, the autopilot continues by itself. It never steers round anything. Docked ships (an AGG elevator, for example) are ignored.
+- **Wreck markers (`WreckMarkers`, off by default):** a square on each unclaimed (abandoned) construct the radar sees, with its core size and distance, like DU's "Unclaimed constructs" map filter. Each new wreck also prints one chat line, e.g. `Wreck S ::pos{...} 84 m away`: paste it to fly there. Only within the radar's range.
 - **Manual switches (link by hand):** a switch linked to the seat turns on when you sit down and off when you get up, for cabin automation (doors, force fields, lights).
 - **Anti-grav generator:** Alt+G or `agg on` / `agg off`. `agg 2500` sets the hover height (1,000 m or more), `agg here` sets it to your current altitude, `agg` prints the status. The SYSTEMS panel shows an AGG row: grey off, amber while the lift creeps to a new height, green holding, red when no pulsors are linked. The AGG holds the ship at the **lift point**, so set the height, wait for green, then fly up to it. Helmsman never turns the AGG off by itself; only Alt+G or `agg off` does.
 - **AGG trips:** with the AGG on, sending the autopilot to a spot on the planet you're on makes it **stay in the air** at the AGG height over the spot and hold there, instead of landing. If the AGG height clears the planet's highest ground, it flies the whole trip at that height. Arriving from space or another planet with the AGG on, the descent stops at the AGG height over the spot. The chat says which it will do and why.
@@ -115,6 +118,7 @@ The HUD look (theme, scale, position, opacity), Flight HUD / nav info / AutoLeve
 | TouchdownSpeed | 15 | Landing speed (km/h) for the last 2 m |
 | CollisionWarn | true | Radar collision warning on the HUD |
 | CollisionStop | true | Autopilot stops short of a radar contact on its path |
+| WreckMarkers | false | Wreck hunting: a marker on each unclaimed construct the radar sees |
 | AutoWarp | true | Auto-warp (see above). Live: `autowarp on/off` |
 | HudTheme | cyan | cyan, amber, green, red, purple, white, or `#RRGGBB`. Saved: while this is left at `cyan`, the saved colour is used, so a bought ship may show its old owner's colour. `hudtheme NAME` changes it (`hudtheme cyan` for the default) |
 | HudOpacity | 0.9 | Panel opacity 0.3-1. `hud opacity N`, saved |
@@ -161,7 +165,7 @@ Every physics tick it works out a **desired velocity**: toward the target, at th
 ## Building from source
 
 ```
-node build.js          # dist/Helmsman_v1.0.4.txt and .conf, comments stripped
+node build.js          # dist/Helmsman_v1.0.5.txt and .conf, comments stripped
 node build.js --full   # the same with all comments, for reading
 ```
 

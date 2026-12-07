@@ -24,7 +24,7 @@
 const fs   = require('fs');
 const path = require('path');
 
-const VERSION = 'v1.0.4';
+const VERSION = 'v1.0.5';
 const NAME    = `Helmsman ${VERSION}`;
 const SRC     = path.join('src', 'flight.lua');
 const OUT_CONF = path.join('dist', `Helmsman_${VERSION}.conf`);
@@ -243,4 +243,10 @@ fs.mkdirSync('dist', { recursive: true });
 for (const [file, text] of [[OUT_JSON, buildJson(handlers)], [OUT_CONF, buildConf(handlers)]]) {
   fs.writeFileSync(file, text, 'utf8');
   console.log(`Built ${file}  (${handlers.length} handlers, ${(Buffer.byteLength(text) / 1024).toFixed(1)} KB)`);
+}
+
+// Local extras (not in the repo): build-sr.js, if present, makes more files
+// from the same handlers.
+if (fs.existsSync(path.join(__dirname, 'build-sr.js'))) {
+  require('./build-sr.js')({ handlers, buildJson, VERSION, STAMP, fs, path });
 }

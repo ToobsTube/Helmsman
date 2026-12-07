@@ -22,7 +22,7 @@ Helmsman works on its own. It's also the companion to **DU Starmap Navigator**: 
 
 ## Install
 
-Download the files from the **Releases** page: `Helmsman_v1.0.4.txt`, `Helmsman_v1.0.4.conf` and (optional) `Helmsman_ECU.conf`.
+Download the files from the **Releases** page: `Helmsman_v1.0.5.txt`, `Helmsman_v1.0.5.conf` and (optional) `Helmsman_ECU.conf`.
 
 ### Option A: paste
 1. Link the **core unit** to the seat, cockpit or remote controller. Any slot, any order: the script finds each element by what it is. Optionally also link:
@@ -31,17 +31,17 @@ Download the files from the **Releases** page: `Helmsman_v1.0.4.txt`, `Helmsman_
    - a **telemeter pointing straight down** (sees ~100 m: much faster landings onto unknown ground and water)
    - the **anti-grav generator**, **radar(s)**, the **warp drive**
    - any **manual switch** for cabin automation
-2. Open `Helmsman_v1.0.4.txt`, copy everything, then right-click the seat → *Advanced* → *Paste Lua configuration from clipboard*.
+2. Open `Helmsman_v1.0.5.txt`, copy everything, then right-click the seat → *Advanced* → *Paste Lua configuration from clipboard*.
 
 ### Option B: autoconfigure
-1. Copy `Helmsman_v1.0.4.conf` to `...\Dual Universe\Game\data\lua\autoconf\custom\`.
-2. Right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman v1.0.4**.
+1. Copy `Helmsman_v1.0.5.conf` to `...\Dual Universe\Game\data\lua\autoconf\custom\`.
+2. Right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman v1.0.5**.
    - **Linked automatically:** core, anti-grav generator, vertical boosters, hovers, telemeter, warp drive.
    - **Link by hand afterwards** (only the ones you use): the databank shared with Navigator, radar(s), manual switch(es). Fuel tanks need no links.
 
 Either way, sit down and check the Lua console:
 
-`[HELM] Helmsman v1.0.4 (build …) | atlas=atlas (N bodies) | databank=Navigator HUD bank | antigrav=OK | ground sensors=1 | telemeter=pointing down | radars=1 | warp=OK`
+`[HELM] Helmsman v1.0.5 (build …) | atlas=atlas (N bodies) | databank=Navigator HUD bank | antigrav=OK | ground sensors=1 | telemeter=pointing down | radars=1 | warp=OK`
 
 Then type `help` in Lua chat for the commands.
 
@@ -75,17 +75,13 @@ Type `help` in Lua chat for every chat command. Common ones: `::pos{...}` (fly t
 
 ## Roadmap
 
-**New in v1.0.4:**
-- Air arrival round the far side of a planet: in along the planet's edge at orbital speed, round toward the spot, then glide into the air and fly the rest in the air (`PlanetArrival` = `air` or `atmo`)
-- Auto-warp is on by default
-- Heavy climbs: noses up and climbs out on thrust when the engines can lift it, instead of stalling
-- Lower stop point over moons, and better lining up and creeping onto the spot there
-- Steadier landings onto small or awkward spots (turns in place with the brakes held)
-- An `atlas.lua` in `autoconf\custom\` is used without changing `CustomAtlas`
-- ECU: `HoverHeight` 0 lands instead of hovering (still hovers over water)
-- PvP / safe zone row on the HUD, with a warning when you cross the line
-- `speed N` is kept after a relog
-- Take-off starts lining up 10 m off the ground
+**New in v1.0.5:**
+- Wreck hunting: `WreckMarkers` (off by default) marks each unclaimed construct the radar sees, and prints a `::pos{}` line you can paste to fly there
+- Heavy ship warning: engaging an air arrival with the ship over its safe mass at that planet warns you (`arrival space` is safer)
+- Air arrival round the far side: stays at least 2 km above the air, glides in at once if it sinks toward it, and keeps to the entry speed under the air top
+- Moon landings: lines up and pushes across sooner, and spots without a parking heading are measured from the centre of mass (no more turning back and forth a few metres off)
+- ECU: holds the brakes in space
+- Removed the test-only chat commands `farside` and `ahead`
 
 **Next:**
 - A smoother stop in space over the spot (no turning round at the end)

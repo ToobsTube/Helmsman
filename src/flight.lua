@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -49,6 +49,7 @@ HideBuildHelper = true --export: Hide DU's BUILD HELPER bar at the top of the sc
 CollisionWarn = true --export: Radar collision warning: a contact on or near your path shows on the HUD (red = too close to stop with brakes). Never flies the ship you're flying. Needs a linked radar
 AutoWarp      = true --export: Auto-warp (on by default). On: with a warp destination set on the map (scripts can't pick it) that is where the AP is going, the AP warps by itself when the drive reads READY, then carries on to the spot. Off = Helmsman never warps. Live: autowarp on/off
 CollisionStop = true --export: When the AUTOPILOT is flying toward a radar contact on its path, it stops short of it and hands back to you (Alt+1 carries on anyway). Manual flight is never taken over
+WreckMarkers  = false --export: Wreck hunting: mark unclaimed constructs the radar sees
 -- ── Flight feel (DU default values) ───────────────────────────────
 AutoLevel        = true  --export: Auto-level roll in atmosphere when you're not rolling
 BurnProtect      = true  --export: Hand flying in atmosphere: engine push fades out near the burn speed so you level off just under it (BURN LIMIT tag); brakes only if you go over it (e.g. diving). Off while climbing out through the last 2% of the air. Steering and your throttle setting are never touched
@@ -240,7 +241,7 @@ HudScale   = clamp(persisted("sf_hud_scale", HudScale, 1), 0.5, 2)
 HudShift   = persisted("sf_hud_shift", HudShift, 0)
 HudBottom  = clamp(persisted("sf_hud_bottom", HudBottom, 7), 0, 80)
 BrakeK = clamp(DbGetPilot("sf_brake_k3") or 1, 0.3, 1)   -- learned, see BrakeMeasure
-BrakeSeenAtmo, BrakeSeenSpace = nil, nil
+BrakeSeenAtmo, BrakeSeenSpace = DbGetNum("sf_brk_atmo"), nil   -- (air figure saved: an air arrival check from space needs it, Toobs 1206)
 
 -- ── Colour themes ─────────────────────────────────────────────────
 -- a = accent (borders, titles, fighter HUD), bg = panel background.
@@ -618,7 +619,7 @@ function LandingReport(warnOnly)
   if not Thrust then SurveyThrust() end
   local spare = LandSpare(glen, construct.getMass())
   if spare < 1.5 then
-    system.print(string.format("[HELM] !! Landing: brakes + hovers barely hold this ship (%.1f m/s² spare) — slow landings. Land with care or lighten it", mmax(spare, 0)))
+    system.print(string.format("[HELM] !! Landing: brakes + hovers barely hold it (%.1f m/s² spare) — land with care or lighten it", mmax(spare, 0)))
     return
   end
   if warnOnly then return end
@@ -679,7 +680,8 @@ function HoverTick(vel)
     local offTxt = ""
     local S = AP.surfB
     if S and AP.target and not AP.active then
-      local pos = vec3(construct.getWorldPosition())
+      -- (same point the descent steers: no heading = the centre of mass)
+      local pos = (not AP.hdg and ComWorld()) or vec3(construct.getWorldPosition())
       local dnL = norm(AP.target - S.c)
       local rel = pos - S.c
       local off = (rel - dnL * rel:dot(dnL)):len()
@@ -994,6 +996,7 @@ function UpdateRadar()
     local ok, ids = pcall(function() return pick.getConstructIds() end)
     if ok and type(ids) == "table" then RadarContacts = #ids end
   end
+  WreckScan()
   UpdateThreats()
 end
 
@@ -1298,6 +1301,30 @@ function UpdateThreats()
   end
 end
 
+-- Wreck hunting (Toobs, 1206): unclaimed constructs the radar sees,
+-- like DU's "Unclaimed constructs" map filter. Needs a position from DU.
+Wrecks, WreckSeen = {}, {}
+function WreckScan()
+  Wrecks = {}
+  local r = ActiveRadar
+  if not (WreckMarkers and r) then return end
+  for _, id in ipairs(rcall(r, "getConstructIds") or {}) do
+    local a = rcall(r, "isConstructAbandoned", id)
+    local wp = (a == true or a == 1) and rcall(r, "getConstructWorldPos", id)
+    if type(wp) == "table" and wp[1] and (wp[1] ~= 0 or wp[2] ~= 0 or wp[3] ~= 0) then
+      local w = { p = vec3(wp), s = tostring(rcall(r, "getConstructCoreSize", id) or "?") }
+      Wrecks[#Wrecks + 1] = w
+      -- (new wreck: one chat line to paste and fly there, like Arch. Toobs, 1206)
+      if not WreckSeen[id] then
+        WreckSeen[id] = true
+        system.print(string.format("Wreck %s ::pos{0,0,%.2f,%.2f,%.2f} %s away", w.s, wp[1], wp[2], wp[3],
+          FormatDist((w.p - vec3(construct.getWorldPosition())):len())))
+      end
+      if #Wrecks >= 20 then break end
+    end
+  end
+end
+
 -- "radar" chat command: what DU's radar tells us about each contact, so we
 -- know what the warning can rely on (position or distance only).
 function PrintRadar()
@@ -1514,7 +1541,10 @@ function RefreshShipStats()
   if ok and v and v > 0 then
     MaxBrakeN = v   -- keep last good value
     -- Remember what DU reports in each environment (for the `brakes` command).
-    if (unit.getAtmosphereDensity() or 0) > 0.0001 then BrakeSeenAtmo = v else BrakeSeenSpace = v end
+    if (unit.getAtmosphereDensity() or 0) > 0.0001 then
+      if mabs(v - (BrakeSeenAtmo or 0)) > v * 0.02 then DbSetNum("sf_brk_atmo", math.floor(v)) end
+      BrakeSeenAtmo = v
+    else BrakeSeenSpace = v end
   end
   ok, v = pcall(construct.getMaxThrustAlongAxis, "thrust analog longitudinal", construct.getOrientationForward())
   if ok and type(v) == "table" then
@@ -1576,7 +1606,7 @@ local function fmtT(kg)
   if kg >= 1e6 then return string.format("%.1f kt", kg / 1e6) end
   return string.format("%.0f t", kg / 1000)
 end
-function SafeMass()
+function SafeMass(gT)
   local C = construct
   local pos = vec3(C.getWorldPosition())
   local g = vec3(core.getWorldGravity()):len()
@@ -1584,6 +1614,7 @@ function SafeMass()
   local B = NearestBody(pos)
   if B and B.gm and (pos - B.c):len() < B.hard + 1000 then g = mmax(g, B.gm / (pos - B.c):len() ^ 2) end
   if g < 0.1 then g = 9.80665 end
+  g = gT or g   -- (a planet you're going to: its gravity, not here's — Moon 1 showed 5× too much, Toobs 1206)
   local function ax(tags, dir)
     local ok, t = pcall(C.getMaxThrustAlongAxis, tags, dir)
     if ok and type(t) == "table" then return mabs(t[1] or 0), mabs(t[3] or 0) end
@@ -1593,7 +1624,7 @@ function SafeMass()
   local hA = ax('ground', C.getOrientationUp())
   local list = {
     { "atmo engines", 0.5 * fA / g }, { "space engines", 0.5 * fS / g },
-    { "hovers", 0.5 * hA / g }, { "brakes", 0.5 * (MaxBrakeN or 0) / g } }
+    { "hovers", 0.5 * hA / g }, { "brakes", 0.5 * ((gT and BrakeSeenAtmo) or MaxBrakeN or 0) / g } }
   local low
   for _, e in ipairs(list) do if e[2] > 0 and (not low or e[2] < low[2]) then low = e end end
   return low, list, C.getMass()
@@ -1937,9 +1968,9 @@ function SetTarget(name, posStr, hdg)
   -- (Toobs: "tell the pilot what is going on with a map pick").
   -- (not on an AGG trip: there's no descent — Toobs, 1114 carrier test)
   if mapPick and AutoLand and not aggPlan then
-    system.print(string.format("[HELM] Map pick: no ground height for this spot, so the fast descent stops %s up (300 m over %s's highest terrain); %s",
+    system.print(string.format("[HELM] Map pick: no ground height — fast descent stops %s up (300 m over %s's top); %s",
       FormatDist(mapPick.top + 300 - mapPick.r), mapPick.name,
-      #GroundEngines > 0 and "below that it comes down slowly, steering onto the spot, until the hovers see the ground"
+      #GroundEngines > 0 and "below that, slowly onto the spot until the hovers see the ground"
                           or "then the normal landing comes down slowly (no hovers/boosters to see the ground)"))
   end
   -- Never leave the ship coasting: a new target mid-flight re-plans and
@@ -2110,10 +2141,17 @@ function APEngage(allowTakeoff)
   if AP.insert then
     Msg(string.format("AP engaged → %s  %s  (air arrival: in along %s's edge, round toward the spot, then gliding in)",
       AP.name, FormatDist(total), AP.surfB.name))
-    return true
-  end
+  else
   Msg("AP engaged → "..AP.name.."  "..FormatDist(total)..
       (#legs > 1 and ("  (round "..table.concat(via, ", ")..", "..(#legs-1).." corner"..(#legs > 2 and "s" or "")..")") or ""))
+  end
+  -- Over the safe mass with an air arrival planned: warn (a 437 t ship on
+  -- 302 t safe sank into the air at 3,900 km/h — Toobs, 1205)
+  local low = PlanetArrival == "air" and AP.surface and AP.surfB and (AP.surfB.atm or 0) > 0 and SafeMass((AP.surfB.gm or 0) > 0 and AP.surfB.gm / AP.surfB.r ^ 2 or nil)
+  if low and construct.getMass() > low[2] then
+    Msg(string.format("!! %s over the %s safe mass (%s): air arrival may not be safe — arrival space is safer",
+      fmtT(construct.getMass()), fmtT(low[2]), low[1]))
+  end
   return true
 end
 
@@ -2325,7 +2363,7 @@ function StartDescent()
       if ag.base and mabs(ag.base - ag.alt) > 20 then
         note = string.format(" (the AGG's lift is still at %.0f m, creeping toward %.0f m)", ag.base, ag.alt)
       end
-      Msg(string.format("AGG on — descending to the AGG height over %s: stops at %.0f m (%s down) and holds, no landing%s — brake to stop",
+      Msg(string.format("AGG on — down to the AGG height over %s: holds at %.0f m (%s down)%s — brake to stop",
         AP.name, ag.alt, FormatDist(r0 - ag.R), note))
       return
     elseif why then
@@ -2453,8 +2491,12 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- its offset turned to the final facing. Turning then moves nothing.
   local hv = AP.hdg and HeadingVec(AP.hdg, -dn)
   local relS = rel
-  local cmW = hv and ComWorld()
-  if cmW then
+  -- (no heading: measure from the centre of mass itself — the core point
+  -- swung round it as the ship turned for the spot and it chased it 2-3 m
+  -- off for good, Toobs, Moon 1 1205)
+  local cmW = ComWorld()
+  if cmW and not hv then relS = cmW - B.c
+  elseif cmW then
     local cm = cmW - pos
     local rgt = vec3(construct.getWorldOrientationRight())
     local lx, ly, lz = cm:dot(rgt), cm:dot(fwd), cm:dot(up)
@@ -2507,7 +2549,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
       if not DH.mapMsg then
         DH.mapMsg = true
         local _, tR = TeleDown()
-        Msg(string.format("Map pick: ground height unknown — coming down at ≤ %.0f km/h until the hovers see the ground%s", vmax * 3.6,
+        Msg(string.format("Map pick: ground height unknown — ≤ %.0f km/h until the hovers see it%s", vmax * 3.6,
           tR > 0 and string.format(" (down telemeter sees %.0f m)", tR)
                  or (#Telemeters > 0 and " (telemeter linked, but not seen pointing down yet)" or "")))
       end
@@ -2564,7 +2606,6 @@ function APDescentStep(pos, vel, fwd, up, mass)
   local off = relS - spotDir * relS:dot(spotDir)      -- sideways from the down line (where it'll be facing the heading)
   local offLen = off:len()
   local vH = vel - dn * vDown
-  local aH = 2                                        -- gentle sideways push, ~0.2 g
   local vHdes = vec3()
   if offLen > 1.5 then
     -- Slow creep that can still stop with real brake/engine lag (~1-2 s):
@@ -2774,7 +2815,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
       local low = D0.minGoal
       AP.descent = false
       AggArrive()
-      system.print(string.format("[HELM] AGG stop: %s · %s 100 m above, %s at the height · full-brake floor ~%.0f km/h (brakes %.0f m/s²%s)",
+      system.print(string.format("[HELM] AGG stop: %s · %s 100 m above, %s at the height · floor ~%.0f km/h (brakes %.0f m/s²%s)",
         low < -0.5 and string.format("dipped %.0f m below the AGG height", -low) or "no dip below the AGG height",
         D0.v100 and string.format("%.0f km/h", D0.v100 * 3.6) or "?",
         D0.v0 and string.format("%.0f km/h", D0.v0 * 3.6) or "?",
@@ -3263,7 +3304,7 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
         T.holdR = want
         if not T.lowMsg then
           T.lowMsg = true
-          Msg("Coming down before slowing — the down-facing engines only hold this ship up in thicker air")
+          Msg("Coming down before slowing — down engines only hold it in thicker air")
         end
       end
     end
@@ -3306,9 +3347,9 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
           Msg(string.format("Hovers top out at %.1f m with this load (HoverHeight %.0f m) — carrying on", got, HoverHeight))
           T.phase, T.t0, T.platT = "LINE UP", now(), nil
         else
-        ShowAlert("NOT ENOUGH LIFT", string.format("Hovers only reach %.1f m of %.0f m — AP off. Add hovers / boosters or lighten the ship",
+        ShowAlert("NOT ENOUGH LIFT", string.format("Hovers only reach %.1f m of %.0f m — AP off. Add hovers or lighten it",
           got, HoverHeight), "#ff3b3b", 15)
-        Msg(string.format("Take-off stopped: the hovers only lift this ship to %.1f m (HoverHeight %.0f m) — too low to clear rough ground safely", got, HoverHeight))
+        Msg(string.format("Take-off stopped: hovers lift it only %.1f m (HoverHeight %.0f m) — too low", got, HoverHeight))
         APDisengage(nil)
         return
         end
@@ -3852,7 +3893,7 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
       if inAtmo and vF > 50 and stalled then T.stallT = T.stallT or tNow else T.stallT = nil end
       if inAtmo and vF > 50 and stalled and (speed < capS * 0.85 or tNow - T.stallT > 8) and not T.build then
         T.build, T.buildT, T.flatMsg, T.fullV, ClimbFullV = true, tNow, true, true, true
-        Msg("Climb stalled — nose down to build speed, then climbing near the burn speed (for the rest of the session)")
+        Msg("Climb stalled — nose down for speed, then climbing near the burn speed")
       end
       -- (40 s without getting there: give up — the can't-climb check /
       -- stay-in-the-air switch takes over as before)
@@ -4132,7 +4173,7 @@ function AirGlideStart(pos)
   AP.aimOff, AP.kdOn = vec3(), false
   AP.minRemaining, AP.approachDir, AP.maxPast = nil, nil, nil
   AP.active = true
-  Msg(string.format("Air arrival: gliding into the air %s before %s, then flying on in the air",
+  Msg(string.format("Air arrival: gliding in %s before %s, then on in the air",
     FormatDist(run), AP.name or "the spot"))
   return true
 end
@@ -4171,7 +4212,9 @@ function StartOrbitHop(pos, orbiting, force)
   -- the usual hold height), never under 2 km above the atmosphere and
   -- never higher than that hold height. The hold point above the spot
   -- moves down to the same height, so there's no climb at the end either.
-  local Rorb = clamp(dist, B.hard + 2000, R0)
+  -- (air arrival: at least 2 km over the AIR top, not just the ground —
+  -- a weak ship handed over low and sank into the air at 3,900 km/h, Toobs 1205)
+  local Rorb = clamp(dist, force and mmin(mmax(B.hard, B.atm) + 2000, R0) or B.hard + 2000, R0)
   if Rorb < R0 - 1 then AP.target = B.c + q * Rorb; R0 = Rorb end
   local arc = math.atan(cr:len(), rp:dot(q)) * R0
   AP.orbit = { B = B, R0 = R0, n = n, tc = 0 }
@@ -4203,6 +4246,13 @@ function APOrbitStep(pos, vel, fwd, up, mass)
   AP.minRemaining = mmin(AP.minRemaining or remaining, remaining)
   -- Air arrival hop: into the glide once it's due (see AirGlideDue).
   if O.air and AirGlideDue(pos) and AirGlideStart(pos) then return end
+  -- (air hop sinking into the air: glide NOW — the hop has no in-air speed
+  -- cap and held 3,900 km/h at 7% air, parts blew off. Toobs, 1205)
+  local vr0 = vel:dot(rp)
+  if O.air and (r < B.atm or (r < B.atm + 1500 and vr0 < -20)) then
+    Msg(string.format("Sinking into the air at %.0f km/h — gliding in now", speed * 3.6))
+    if AirGlideStart(pos) then return end
+  end
 
   -- Twice a second: hand over to the normal AP once the straight line to
   -- the hold point clears the planet and we're within ~2 stops of it.
@@ -4442,7 +4492,7 @@ function APStep(pos, vel, fwd, up, mass)
           local P = B.c + dn * hS
           legs[#legs], AP.target = P, P
           AP.aimOff, AP.minRemaining = vec3(), nil
-          Msg(string.format("Stopping on the down line %s %s the planned point (where it would stop anyway), then down",
+          Msg(string.format("Stopping on the down line %s %s the planned point, then down",
             FormatDist(mabs(hS - Rh)), hS > Rh and "above" or "below"))
         end
       end
@@ -4557,8 +4607,11 @@ function APStep(pos, vel, fwd, up, mass)
     -- entry speed before the air top, diving in at 30° (2× the height of
     -- path; gravity adds g per metre of height on the way). A cap tied
     -- to the air itself, not to a waypoint the ship may have missed.
-    local hAir = Rp - (B.atm or 0)
-    if hAir > 0 then
+    -- (under the air top too: there it's the entry speed — the air reads
+    -- ~0 for the first km, and it burned at 3,750 km/h nose +83° 1 km
+    -- into the air chasing E. Toobs, 1205)
+    local hAir = mmax(Rp - (B.atm or 0), 0)
+    do
       local g = vec3(core.getWorldGravity()):len()
       vBrake = mmin(vBrake, msqrt(vIn * vIn + 2 * mmax(2 * ab0 - g, 0.5 * ab0) * hAir))
       -- (No flat "entry speed for the last 15 km" cap any more: the glide
@@ -5034,7 +5087,7 @@ function AirArrivalCheck()
   AP.airE, AP.airRun = E, run
   AP.target, AP.legs, AP.leg = E, { E }, 1
   AP.aimOff, AP.kdOn = vec3(), false
-  Msg(string.format("Air arrival: gliding into the air (30° at most) %s before %s, then flying on in the air (under the burn speed)",
+  Msg(string.format("Air arrival: gliding in %s before %s, then on in the air",
     FormatDist(run), AP.name or "the spot"))
 end
 
@@ -5375,7 +5428,7 @@ function FlightFlush()
     UnderwaterNow = underwater
     if underwater and not UnderwaterMsg then
       UnderwaterMsg = true
-      Msg("Under water — hovers off, the engines hold the depth. Space/C: up/down · G: rise to the surface")
+      Msg("Under water — engines hold the depth. Space/C: up/down · G: rise to the surface")
     elseif not underwater then UnderwaterMsg = nil end
   end
   if man then
@@ -5468,7 +5521,7 @@ function FlightFlush()
           if AP.target then APEngage(true) end
         else
         ParkBrake, WaterHold = true, true
-        Msg(string.format("At the surface — hovering %.0f m above the water, brakes held. G: sink and land on the bottom", HoverHeight))
+        Msg(string.format("At the surface — hovering %.0f m over the water, brakes held. G: sink to the bottom", HoverHeight))
         end
       end
     else
@@ -5708,7 +5761,7 @@ function OnActionStart(a)
   local acm = Nav.axisCommandManager
   if padLocked(a) then
     padSwallowed[a] = true
-    if not padMsg then padMsg = true; Msg("Brake lock on — movement keys ignored while landed (Ctrl+Alt releases, G / Alt+1 take off)") end
+    if not padMsg then padMsg = true; Msg("Brake lock on — movement keys ignored while landed (Ctrl+Alt releases)") end
     return
   end
   if (a == "forward" or a == "backward") and Mode == 2 and not AP.active then
@@ -5935,7 +5988,7 @@ end
 
 function AggTripNote(ag, spotR)
   if ag.air then
-    return string.format("AGG on — the spot is at the AGG height (saved in the air): flies there at %.0f m and holds", ag.alt)
+    return string.format("AGG on — the spot is at the AGG height: flying there at %.0f m, then holding", ag.alt)
   end
   return string.format("AGG on — stays in the air: stops over the spot at %.0f m%s", ag.alt,
     spotR and string.format(" (%.0f m above it)", ag.R - spotR) or "")
@@ -6022,7 +6075,7 @@ function AggCommand(arg)
     Msg(string.format("AGG height set to %d m — the AGG is off (agg on or Alt+G turns it on)", want))
   elseif s.base and mabs(s.base - want) > 2 then
     local eta = (Agg.rate and Agg.rate > 0.05) and (" (~"..FormatTime(mabs(want - s.base) / Agg.rate)..")") or ""
-    Msg(string.format("AGG height set to %d m — lift still at %.0f m: until it creeps here%s it pulls you toward %.0f m. Hold height on engines until the AGG row is green",
+    Msg(string.format("AGG height %d m — lift at %.0f m%s, pulling you to %.0f m. Hold on engines until the AGG row is green",
       want, s.base, eta, s.base))
   else
     Msg(string.format("AGG height set to %d m", want))
@@ -6033,41 +6086,38 @@ end
 function PrintHelp()
   system.print("── Helmsman v"..VERSION.." ──")
   system.print("::pos{...}  fly there (or Name ::pos{...})")
-  system.print("goto ::pos{...}  same as pasting")
-  system.print("ap / ap on / ap off  engage / disengage  (Alt+1)")
+  system.print("ap / ap on / ap off  (Alt+1)")
   system.print("clear  clear target  (Alt+2)")
   system.print("hud  toggle HUD  (Alt+3)")
-  system.print("hud scale N · hud bottom N · hud shift N · hud opacity N  HUD size / height / sideways / see-through, saved")
+  system.print("hud scale/bottom/shift/opacity N  HUD look, saved")
   system.print("hudtheme NAME  cyan amber green red purple white #RRGGBB, saved")
   system.print("mode / mode flight / mode maneuver  (Alt+4)")
-  system.print("arrival air / arrival space  landing on a planet with air: fly into the air, or stop above it (PlanetArrival)")
+  system.print("arrival air / space  landing on a planet with air (PlanetArrival)")
   system.print("airlog  air arrival log in chat, a line a second (on/off)")
-  system.print("alt / alt N / alt here / alt off  (Alt+7) height hold while hand flying: N m above sea level, here = now")
+  system.print("alt / alt N / alt here / alt off  (Alt+7) height hold, N m above sea level")
   system.print("thrust  engine push in all 6 directions")
   system.print("landsafety N  landing margin 0.1-1 (lower = gentler), saved")
   system.print("park  stop and hold position (Alt+5)")
   system.print("agg N / agg here  AGG hover height (min "..AGG_MIN.." m, kept on the AGG) · agg = status")
   system.print("agg on / agg off  AGG on/off (same as Alt+G)")
-  system.print("hdg · hdg N/here/off  nose heading · parking heading for this target (or |hdg=N after a ::pos)")
-  system.print("rockets · rockets test  rocket status · fire them on the next AP climb (test)")
+  system.print("hdg N/here/off  parking heading for this target (or |hdg=N after a ::pos)")
+  system.print("rockets · rockets test  status · fire on the next AP climb")
   system.print("mass  mass and safe mass (2:1 rule): engines, hovers, brakes")
-  system.print("planets  nearest atlas bodies, and which one the target is on")
-  system.print("autowarp on / off  AP warps by itself when READY to its destination (this session)")
+  system.print("planets  nearest bodies, and the target's")
+  system.print("autowarp on / off  AP warps by itself when READY (this session)")
   system.print("fhud  fighter-style attitude HUD on/off (Alt+6)")
-  system.print("navinfo [on|off]  AUTOPILOT panel (target, ETA, brake distance)")
-  system.print("farside  test: target the far side of the nearest planet")
-  system.print("ahead [N]  test: target empty space N su off the nose (default 1)")
-  system.print("autolevel on/off  auto-levelling (LEVEL tag shows when active)")
+  system.print("navinfo [on|off]  AUTOPILOT panel")
+  system.print("autolevel on/off  auto-levelling")
   system.print("fuel  every tank: litres / capacity / %")
-  system.print("radar  radar contacts: size, distance, what DU tells us")
-  system.print("fueltalents A S R O C fuel talents 0-5: handling atmo/space/rocket, fuel opt, container opt")
+  system.print("radar  radar contacts")
+  system.print("fueltalents A S R O C  fuel talents 0-5, in the params order")
   system.print("engines  list every engine type and its tags")
   system.print("speed N  AP cruise cap km/h (0 = max)")
   system.print("stopdist N  stop N metres short of target")
-  system.print("brakes [reset]  brake force DU reports vs what the AP measured")
+  system.print("brakes [reset]  brake force: DU vs measured")
   system.print("target  print current target")
   system.print("links  list what is linked in each seat slot")
-  system.print("settings  show what is saved on the databank (read only)")
+  system.print("settings  what's saved on the databank")
 end
 
 -- Every Lua chat line reaches every running script (seat AND Navigator
@@ -6108,7 +6158,7 @@ function OnInputText(text)
     if set[key] and n then
       Msg(string.format("HUD %s: %s", key, tostring(set[key](n))))
     else
-      Msg(string.format("HUD  scale %.2f · bottom %s · shift %s · opacity %.2f  —  e.g. hud bottom 10, hud shift -5",
+      Msg(string.format("HUD  scale %.2f · bottom %s · shift %s · opacity %.2f",
         HudScale, tostring(HudBottom), tostring(HudShift), HudOpacity))
     end
   elseif lo:match("^hudtheme") then
@@ -6151,8 +6201,8 @@ function OnInputText(text)
       end
       local tgt = sv("sf_target")
       system.print("[HELM]   Target: "..(tgt and (tgt:match("^([^|]*)") or tgt) or "— none"))
-      system.print("[HELM]   (Autopilot/flight settings aren't saved — they come from the Lua parameters.)")
-      system.print("[HELM]   Change a saved one with: hudtheme NAME · hud scale N · hud bottom N · hud shift N · hud opacity N")
+      system.print("[HELM]   (AP/flight settings come from the Lua parameters.)")
+      system.print("[HELM]   Change: hudtheme NAME · hud scale/bottom/shift/opacity N")
     end
   elseif lo == "links" then
     -- What the seat actually sees in each link slot (diagnostic)
@@ -6239,7 +6289,7 @@ function OnInputText(text)
     for i = 1, mmin(6, #list) do
       local B = list[i].B
       local tags = (B == near and "  ← nearest" or "")..(B == AP.surfB and "  ★ target's body" or "")
-      system.print(string.format("[HELM]   %s (system %s, id %s) · %s · radius %.1f km · air top %.1f km · ground top %.1f km%s",
+      system.print(string.format("[HELM]   %s (sys %s, id %s) · %s · r %.1f km · air top %.1f km · ground top %.1f km%s",
         B.name, tostring(B.sys), tostring(B.id), FormatDist(mmax(list[i].d, 0)), B.r / 1000,
         (B.atm > 0 and (B.atm - B.r) or 0) / 1000, (B.top - B.r) / 1000, tags))
     end
@@ -6253,8 +6303,8 @@ function OnInputText(text)
   elseif lo == "rockets" or lo == "rockets test" then
     local K = Thrust and Thrust.K or 0
     if K <= 0 then Msg("No rocket engines found on this ship")
-    elseif lo == "rockets test" then RocketTest = true; Msg("Rocket test armed — the next AP climb fires the rockets for up to 15 s (off near the burn speed)")
-    else Msg(string.format("Rockets %s · %s forward · the AP fires them when a climb struggles · B toggles by hand", RocketOn and "ON" or "off", fmtN(K))) end
+    elseif lo == "rockets test" then RocketTest = true; Msg("Rocket test armed: the next AP climb fires the rockets (up to 15 s)")
+    else Msg(string.format("Rockets %s · %s forward · AP fires them on hard climbs · B toggles", RocketOn and "ON" or "off", fmtN(K))) end
   elseif lo == "hdg" or lo:match("^hdg%s") then
     -- hdg = which way the nose faces · hdg N / hdg here / hdg off = the
     -- current target's parking heading
@@ -6263,7 +6313,7 @@ function OnInputText(text)
     local dv = DownDir(pos)
     local cur = dv and HeadingOf(vec3(construct.getWorldOrientationForward()), -dv)
     if not arg then
-      Msg(cur and string.format("Facing %.0f° (0 = north, 90 = east) — add |hdg=%.0f after a ::pos to park facing this way", cur, cur)
+      Msg(cur and string.format("Facing %.0f° — add |hdg=%.0f after a ::pos to park facing this way", cur, cur)
               or "No heading here (no planet nearby, nose straight up/down, or at a pole)")
       if AP.target then Msg(AP.hdg and string.format("%s parks facing %.0f°", AP.name, AP.hdg) or (AP.name.." has no parking heading")) end
     elseif not (AP.target and AP.surfB) then Msg("Set a surface destination first")
@@ -6279,38 +6329,6 @@ function OnInputText(text)
     if arg == "on" then NavInfo = true elseif arg == "off" then NavInfo = false else NavInfo = not NavInfo end
     DbSetNum("sf_navinfo", NavInfo and 1 or 0)
     Msg("AUTOPILOT panel "..(NavInfo and "ON" or "OFF")..(NavDB and "  (saved)" or "  (no databank — resets on restart)"))
-  elseif lo == "farside" then
-    -- Test target: mirror our position through the nearest planet's
-    -- centre (same distance from it), so the planet is squarely in the
-    -- way. Sets the target only — Alt+1 to fly it.
-    local pos = vec3(construct.getWorldPosition())
-    local best, bd
-    for _, B in ipairs(Bodies) do
-      local d = (pos - B.c):len() - B.r
-      if not bd or d < bd then best, bd = B, d end
-    end
-    if not best then Msg("No planets in the atlas")
-    else
-      local p = best.c * 2 - pos
-      if SetTarget("Far side of "..best.name, string.format("::pos{0,0,%.4f,%.4f,%.4f}", p.x, p.y, p.z)) then
-        system.print(AP.posStr)
-        Msg("Target: far side of "..best.name.." ("..FormatDist((p - pos):len())..")  —  Alt+1 to fly around it")
-      end
-    end
-  elseif lo:match("^ahead") then
-    -- Test target in empty space straight off the nose: N su (default 1).
-    -- Nothing there to hit, so an overshoot is harmless.
-    local n = tonumber(lo:match("^ahead%s+([%d%.]+)")) or 1
-    n = clamp(n, 0.05, 50)
-    local pos = vec3(construct.getWorldPosition())
-    local p = pos + vec3(construct.getWorldOrientationForward()) * (n * SU)
-    local B = InsideBody(p)
-    if B then Msg(string.format("%.2f su ahead is inside %s — point somewhere else", n, B.name))
-    elseif SetTarget(string.format("%.2f su ahead", n), string.format("::pos{0,0,%.4f,%.4f,%.4f}", p.x, p.y, p.z)) then
-      -- Copy-able coordinates (also set as the DU map destination by SetTarget).
-      system.print("[HELM] Coordinates: "..AP.posStr)
-      Msg(string.format("Target: empty space %.2f su ahead  —  Alt+1 to fly", n))
-    end
   elseif lo:match("^autolevel") then
     local arg = lo:match("^autolevel%s+(%a+)")
     if arg == "on" or arg == "off" then
@@ -6373,7 +6391,7 @@ function OnInputText(text)
     local function mn(n) return n and string.format("%.2f MN", n / 1e6) or "not seen yet" end
     system.print(string.format("[HELM] Brakes (DU getMaxBrake): now %s · space %s · atmo %s",
       mn(MaxBrakeN), mn(BrakeSeenSpace), mn(BrakeSeenAtmo)))
-    system.print(string.format("[HELM]   mass %.1f t → DU decel %.1f m/s² · learned factor %.2f · BrakeSafety %.2f → AP plans %.1f m/s²",
+    system.print(string.format("[HELM]   %.1f t: DU %.1f m/s² · learned %.2f · BrakeSafety %.2f → plans %.1f m/s²",
       mass / 1000, MaxBrakeN / mmax(mass, 1), BrakeK, BrakeSafety, BrakeAccel(mass)))
     local bk = AP.bk
     if bk and bk.ratio then
@@ -6417,6 +6435,46 @@ local function nearestBody(pos)
     if not bd or d < bd then best, bd = B, d end
   end
   return best, bd
+end
+
+-- Screen position of a world direction from the camera (nil = behind).
+function CamProj(pos, fwd, right)
+  local okP, cp = pcall(function() return vec3(system.getCameraWorldPos()) end)
+  local okF, cf = pcall(function() return vec3(system.getCameraWorldForward()) end)
+  local okR, cr = pcall(function() return vec3(system.getCameraWorldRight()) end)
+  if not (okP and okF and okR) then cp, cf, cr = pos, fwd, right end
+  local okU, cu = pcall(function() return vec3(system.getCameraWorldUp()) end)
+  if not okU then cu = cr:cross(cf) end
+  local okH, hf = pcall(function() return system.getCameraHorizontalFov() end)
+  local okV, vf = pcall(function() return system.getCameraVerticalFov() end)
+  hf = (okH and tonumber(hf) and hf > 1) and hf or 90
+  local tx = math.tan(math.rad(hf) / 2)
+  local ty = (okV and tonumber(vf) and vf > 1) and math.tan(math.rad(vf) / 2) or tx * 9 / 16
+  local function proj(dir)
+    local z = dir:dot(cf)
+    if z <= 1e-6 then return nil end
+    return 960 + (dir:dot(cr) / z) / tx * 960, 540 - (dir:dot(cu) / z) / ty * 540
+  end
+  return proj, cp, cr, cu
+end
+
+-- Wreck markers (WreckMarkers): white-ish square + size + distance.
+function WreckSvg()
+  if not (WreckMarkers and #Wrecks > 0) then return "" end
+  local C = construct
+  local pos = vec3(C.getWorldPosition())
+  local proj, cp = CamProj(pos, vec3(C.getWorldOrientationForward()), vec3(C.getWorldOrientationRight()))
+  local o = { '<svg viewBox="0 0 1920 1080" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:100vw;height:100vh" '..
+    'fill="none" stroke="#e8d7ff" stroke-width="2" font-family="Montserrat,Arial,sans-serif">' }
+  for _, w in ipairs(Wrecks) do
+    local x, y = proj(w.p - cp)
+    if x and x > 0 and x < 1920 and y > 0 and y < 1080 then
+      o[#o + 1] = string.format('<rect x="%.0f" y="%.0f" width="16" height="16"/><text x="%.0f" y="%.0f" text-anchor="middle" font-size="13" fill="#e8d7ff" stroke="none">%s · %s</text>',
+        x - 8, y - 8, x, y + 26, esc(w.s), FormatDist((w.p - pos):len()))
+    end
+  end
+  o[#o + 1] = '</svg>'
+  return table.concat(o)
 end
 
 function FlightHudSvg(acc)
@@ -6507,22 +6565,7 @@ function FlightHudSvg(acc)
   -- These line up with real things (DU's own target marker), in first or
   -- third person. getCameraWorldPos/Forward/Right are confirmed (Arch);
   -- Up and FOV fall back if the game doesn't have them.
-  local okP, cp = pcall(function() return vec3(system.getCameraWorldPos()) end)
-  local okF, cf = pcall(function() return vec3(system.getCameraWorldForward()) end)
-  local okR, cr = pcall(function() return vec3(system.getCameraWorldRight()) end)
-  if not (okP and okF and okR) then cp, cf, cr = pos, fwd, right end
-  local okU, cu = pcall(function() return vec3(system.getCameraWorldUp()) end)
-  if not okU then cu = cr:cross(cf) end
-  local okH, hf = pcall(function() return system.getCameraHorizontalFov() end)
-  local okV, vf = pcall(function() return system.getCameraVerticalFov() end)
-  hf = (okH and tonumber(hf) and hf > 1) and hf or 90
-  local tx = math.tan(math.rad(hf) / 2)
-  local ty = (okV and tonumber(vf) and vf > 1) and math.tan(math.rad(vf) / 2) or tx * 9 / 16
-  local function proj(dir)
-    local z = dir:dot(cf)
-    if z <= 1e-6 then return nil end
-    return 960 + (dir:dot(cr) / z) / tx * 960, 540 - (dir:dot(cu) / z) / ty * 540
-  end
+  local proj, cp, cr, cu = CamProj(pos, fwd, right)
   a('<g fill="none" stroke="'..col..'" stroke-width="2" stroke-linecap="round" '..
     'font-family="Montserrat,Arial,sans-serif" opacity="0.9">')
   -- Flight path marker: where the ship is actually going.
@@ -6909,6 +6952,7 @@ function DrawHUD()
 
   add('</div></div>')   -- /in /hb
   if FlightHud then add(FlightHudSvg(acc)) end
+  add(WreckSvg())
 
   add(PopupHtml())
   system.setScreen(table.concat(h))
@@ -7109,7 +7153,7 @@ if AP.target and AP.surfB and AP.descentR then
 end
 Msg((AP.target and not atTarget) and ("Target restored: "..AP.name.."  —  Alt+1 to engage") or "Ready — paste a ::pos{} or type help")
 if NavKind == "main" then
-  Msg("Linked databank is Navigator's MAIN bank — link its navdatabank (the Arch/Saga one) instead")
+  Msg("That's Navigator's MAIN databank — link its navdatabank instead")
 end
 
 --[[@
