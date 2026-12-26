@@ -62,7 +62,7 @@ When the destination is on the planet you're on (or flying over) and that planet
 
 **Altitude hold** (Flight mode, hand flying in the atmosphere): **Alt+7** holds your height with the nose, while steering, roll and throttle stay yours. Pressing pitch only pauses it: let go and it goes back to the held height, so you can pull through banked turns. The normal burn protection still applies. Alt+7 after turning it off goes back to the last height you held (this time in the seat; nothing is saved). Chat: `alt N` holds N m above sea level (and changes it mid-flight), `alt here` holds the height you're at, `alt` / `alt off` toggle. The FLIGHT panel shows **ALT HOLD N m** while it's on. It turns off when you press Alt+7, engage the autopilot, switch to Maneuver mode, leave the atmosphere or land with G.
 
-The script checks how much thrust the ship has in each of the six directions. That's printed at startup and with `thrust`. In Maneuver mode the HUD shows `F B L R U D`, with any missing direction in red.
+The script checks how much thrust the ship has in each of the six directions. That's printed at startup. In Maneuver mode the HUD shows `F B L R U D`, with any missing direction in red.
 
 ## Optional features
 
@@ -78,6 +78,7 @@ The script checks how much thrust the ship has in each of the six directions. Th
 - **Warp drive:** a WARP line shows the drive's status, destination, distance and warp cells. Jump with DU's warp key as usual. If the autopilot was flying when the warp started, it carries on after the jump (brake during the warp to cancel that).
 - **Auto-warp (on by default, `AutoWarp`):** set the warp destination on the map (scripts can't pick it). When it's where the autopilot is going and the drive reads READY, the autopilot warps by itself, then carries on. No warp destination on the map = no warp. The WARP row shows AUTO (green) or why not (amber). Turn it off with `autowarp off` (this session) or untick `AutoWarp`.
 - **Safe mass:** while landed or stopped, the FLIGHT panel shows `MASS · SAFE`: mass now, the safe mass, and what limits it. Safe mass is half of what the atmo engines, space engines, hovers or brakes could hold against gravity here (2:1), and the lowest counts. Amber within 10%, red when over. `mass` lists all four.
+- **Engine tiers (tags, like SAGA):** tag rear engines `primary` (the most fuel-efficient), `secondary` and `tertiary` (lowercase; two groups is fine). Set them in build mode from the engine's right-click menu (edit tags): add the word next to the tags already there, and don't remove those. The primaries push first; the secondaries only join when the primaries can't give enough, then the tertiaries; untagged rear engines come last. It saves fuel on ships with a mix of engines (freight primaries, military backups), and the ship still gets all its push when it needs it. It works hand flying, in Maneuver mode and on the autopilot, and turns on by itself when the tags are there. `tags` lists the engines and the groups found; `tags off` / `tags on` switch it for this session.
 - **Rockets:** B fires and stops them by hand, with a red ROCKETS tag on the HUD. In an autopilot climb that's struggling, the autopilot fires them itself. `rockets test` makes the next climb fire them for up to 15 s.
 
 ## Emergency control unit (ECU)
@@ -149,8 +150,8 @@ This is the same parameter and lookup as Navigator's `CustomAtlas`, so one atlas
 
 The Consortium runs ScriptRepo, a script library on the server. With it, Helmsman and the server's atlas come from the server instead of from files on your PC, so you never need to download a new version: updates arrive at your next login.
 
-- **Paste:** `Helmsman_ScriptRepo_v1.0.5.txt`, the same way as the normal paste. Link the parts as usual.
-- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.5.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
+- **Paste:** `Helmsman_ScriptRepo_v1.0.6.txt`, the same way as the normal paste. Link the parts as usual.
+- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.6.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
 - When you sit down: `Loading Helmsman from ScriptRepo (toobstube/helmsman)...`, then the usual startup line. Without an answer from the server it starts the copy it received at login and says so.
 - **Atlas:** `CustomAtlas` is `consortium/atlas`, the server's own atlas in ScriptRepo, kept up to date by the server: no atlas file needed. Set it to a file name or `atlas` to use a file instead.
 - Parameters work as usual in *Edit Lua Parameters*, and settings are kept on the databank.
@@ -177,7 +178,7 @@ Every physics tick it works out a **desired velocity**: toward the target, at th
 ## Building from source
 
 ```
-node build.js          # dist/Helmsman_v1.0.5.txt and .conf, comments stripped
+node build.js          # dist/Helmsman_v1.0.6.txt and .conf, comments stripped
 node build.js --full   # the same with all comments, for reading
 ```
 

@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -402,9 +402,23 @@ function PrintEngineTags()
       groups[key] = groups[key] + 1
     end
   end
+  -- (sorted by name, tiered engines last — the bottom of the chat is what
+  -- shows without scrolling, Toobs 1226)
+  local function rk(k) return (k:find("primary") and 1 or k:find("secondary") and 2 or k:find("tertiary") and 3 or 0)..k end
+  table.sort(order, function(a, b) return rk(a) < rk(b) end)
   system.print("[HELM] Engines ("..#order.." kinds):")
   for _, k in ipairs(order) do system.print(string.format("  %dx %s", groups[k], k)) end
+  -- tier groups (forward push, atmo / space MN)
+  local s = ""
+  for _, g in ipairs({ "primary", "secondary", "tertiary" }) do
+    local okM, m = pcall(construct.getMaxThrustAlongAxis, g.." thrust analog longitudinal", construct.getOrientationForward())
+    if okM and type(m) == "table" and mabs(m[1] or 0) + mabs(m[3] or 0) > 0 then
+      s = s..string.format(" %s %.1f/%.1f", g, mabs(m[1]) / 1e6, mabs(m[3]) / 1e6)
+    end
+  end
+  system.print("[HELM] Tiers"..(s == "" and " none" or s..(EngTiers and " (on)" or " (off)")).." · tags on/off")
 end
+EngTiers = true
 
 -- Re-arm stabilization after Space/C only if we're hovering.
 function RestoreGroundStab()
@@ -5302,6 +5316,11 @@ function FlightFlush()
   if speed > 2 then OnGround = false end
   local velDir = speed > EPS and vel / speed or vec3()
   local keep, dontKeep, tol = 1, 0, 1
+  -- Engine tiers (SAGA's tags, Toobs 1226): rear engines tagged primary /
+  -- secondary / tertiary push in that order, the next only when the one
+  -- before can't give enough; untagged ones last. No tags = as before.
+  local pr1, pr2, pr3 = '', '', ''
+  if EngTiers then pr1, pr2, pr3 = 'primary', 'secondary', 'tertiary' end
 
   local fP = clamp(pitchInput + devIn(1, system.getControlDeviceForwardInput), -1, 1)
   local fR = clamp(rollInput  + devIn(0, system.getControlDeviceYawInput), -1, 1)
@@ -5564,7 +5583,7 @@ function FlightFlush()
   end
 
   if AP.active then
-    Nav:setEngineForceCommand('thrust analog longitudinal', fwd * AP.accel, keep)
+    Nav:setEngineForceCommand('thrust analog longitudinal', fwd * AP.accel, keep, pr1, pr2, pr3, tol)
     Nav:setEngineForceCommand('thrust analog lateral', vec3(), keep)
     Nav:setEngineForceCommand('thrust analog vertical', up * (((AP.takeoff or AP.descent) and AP.vAccel) or 0), keep)
     -- (zero the group first, then the wings — same order as hand flying)
@@ -5580,7 +5599,7 @@ function FlightFlush()
     end
   elseif park or man then
     -- Every thruster, any direction, solved together (not collinear).
-    Nav:setEngineForceCommand('thrust analog', park and parkAcc or manAcc, dontKeep, '', '', '', tol)
+    Nav:setEngineForceCommand('thrust analog', park and parkAcc or manAcc, dontKeep, pr1, pr2, pr3, tol)
     -- Hovers / vertical boosters still follow G exactly as in Flight mode.
     local acm = Nav.axisCommandManager
     local gAcc = acm:composeAxisAccelerationFromThrottle('thrust analog vertical', axisCommandId.vertical)
@@ -5602,7 +5621,7 @@ function FlightFlush()
     local lonTags = 'thrust analog longitudinal'
     local lonType = acm:getAxisCommandType(axisCommandId.longitudinal)
     if lonType == axisCommandType.byThrottle then
-      Nav:setEngineForceCommand(lonTags, burnLimit(acm:composeAxisAccelerationFromThrottle(lonTags, axisCommandId.longitudinal)), keep)
+      Nav:setEngineForceCommand(lonTags, burnLimit(acm:composeAxisAccelerationFromThrottle(lonTags, axisCommandId.longitudinal)), keep, pr1, pr2, pr3, tol)
     elseif lonType == axisCommandType.byTargetSpeed then
       autoTags = autoTags..' , '..lonTags
       autoAcc = autoAcc + burnLimit(acm:composeAxisAccelerationFromTargetSpeed(axisCommandId.longitudinal))
@@ -5661,7 +5680,7 @@ function FlightFlush()
 
     if autoAcc:len() > EPS then
       if fB ~= 0 or autoBrake or mabs(velDir:dot(fwd)) < 0.95 then autoTags = autoTags..', brake' end
-      Nav:setEngineForceCommand(autoTags, autoAcc, dontKeep, '', '', '', tol)
+      Nav:setEngineForceCommand(autoTags, autoAcc, dontKeep, pr1, pr2, pr3, tol)
     end
   end
 
@@ -6095,7 +6114,6 @@ function PrintHelp()
   system.print("arrival air / space  landing on a planet with air (PlanetArrival)")
   system.print("airlog  air arrival log in chat, a line a second (on/off)")
   system.print("alt / alt N / alt here / alt off  (Alt+7) height hold, N m above sea level")
-  system.print("thrust  engine push in all 6 directions")
   system.print("landsafety N  landing margin 0.1-1 (lower = gentler), saved")
   system.print("park  stop and hold position (Alt+5)")
   system.print("agg N / agg here  AGG hover height (min "..AGG_MIN.." m, kept on the AGG) · agg = status")
@@ -6111,10 +6129,9 @@ function PrintHelp()
   system.print("fuel  every tank: litres / capacity / %")
   system.print("radar  radar contacts")
   system.print("fueltalents A S R O C  fuel talents 0-5, in the params order")
-  system.print("engines  list every engine type and its tags")
+  system.print("engines / tags  engine types, tags, primary/secondary/tertiary tiers · tags on/off")
   system.print("speed N  AP cruise cap km/h (0 = max)")
   system.print("stopdist N  stop N metres short of target")
-  system.print("brakes [reset]  brake force: DU vs measured")
   system.print("target  print current target")
   system.print("links  list what is linked in each seat slot")
   system.print("settings  what's saved on the databank")
@@ -6340,6 +6357,9 @@ function OnInputText(text)
   elseif lo == "mode flight" or lo == "flight" then SetMode(1)
   elseif lo == "mode maneuver" or lo == "maneuver" then SetMode(2)
   elseif lo == "engines" or lo == "tags" then PrintEngineTags()
+  elseif lo == "tags on" or lo == "tags off" then
+    EngTiers = lo == "tags on"
+    Msg("Engine tiers "..(EngTiers and "on" or "off (all engines together)"))
   elseif lo == "fuelinfo" or lo == "fuel" then PrintFuelInfo()
   elseif lo:match("^fueltalents") then
     -- A S R O C (handling per fuel type), or the old H O C (one handling for all)
@@ -6363,11 +6383,6 @@ function OnInputText(text)
       (a and (NavDB and "  (saved)" or "  (no databank — resets on restart)") or "  —  fueltalents A S R O C to change"))
   elseif lo == "radar" then
     PrintRadar()
-  elseif lo == "thrust" then
-    PrintThrust()
-    LandingReport()
-    local w = ManeuverWarning()
-    if w then Msg("Maneuver: "..w) end
   elseif lo:match("^speed") then
     local n = tonumber(lo:match("^speed%s+([%d%.]+)"))
     if n then MaxCruiseSpeed = n; DbSetNum("sf_cruise", n) end
@@ -6380,24 +6395,6 @@ function OnInputText(text)
     end
     Msg(string.format("Land safety: %.2f%s", LandSafety,
         n and (NavDB and "  (saved)" or "  (no databank — resets on restart)") or "  —  landsafety N to change"))
-  elseif lo == "brakes" or lo == "brakes reset" then
-    if lo == "brakes reset" then
-      BrakeK = 1
-      DbSetNum(PK("sf_brake_k3"), 1)
-      Msg("Brake factor reset to 1.00")
-    end
-    RefreshShipStats()
-    local mass = construct.getMass()
-    local function mn(n) return n and string.format("%.2f MN", n / 1e6) or "not seen yet" end
-    system.print(string.format("[HELM] Brakes (DU getMaxBrake): now %s · space %s · atmo %s",
-      mn(MaxBrakeN), mn(BrakeSeenSpace), mn(BrakeSeenAtmo)))
-    system.print(string.format("[HELM]   %.1f t: DU %.1f m/s² · learned %.2f · BrakeSafety %.2f → plans %.1f m/s²",
-      mass / 1000, MaxBrakeN / mmax(mass, 1), BrakeK, BrakeSafety, BrakeAccel(mass)))
-    local bk = AP.bk
-    if bk and bk.ratio then
-      system.print(string.format("[HELM]   last AP braking, by speed (%.0f s):", bk.time))
-      for _, l in ipairs(BrakeBandLines()) do system.print("[HELM]     "..l) end
-    end
   elseif lo:match("^stopdist") then
     local n = tonumber(lo:match("^stopdist%s+([%d%.]+)"))
     if n then StopDistance = mmax(50, n) end
