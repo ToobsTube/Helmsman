@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -134,7 +134,7 @@ local function addOnce(list, e, item)
   seen[e] = true
   list[#list+1] = item or e
 end
--- Link slots: big seats go past 25 (CG chairs: a radar-only slot34, Toobs 1227).
+-- Link slots: big seats go past 25 (TTV chairs: a radar-only slot34, Toobs 1227).
 SLOTS = {
   slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8, slot9, slot10,
   slot11, slot12, slot13, slot14, slot15, slot16, slot17, slot18, slot19, slot20,
@@ -7037,7 +7037,8 @@ function AirLogTick()
 end
 
 function FlightTick(id)
-  if id == "hud" then
+  if id == "boot" then unit.stopTimer("boot"); Boot()
+  elseif id == "hud" then
     ApplyGear()
     if StatusMsg ~= "" and now() > StatusUntil then StatusMsg = "" end
     DrawHUD()
@@ -7084,72 +7085,78 @@ do
   end
 end
 RefreshShipStats()
-
-if NavDB then
-  local ok, saved = pcall(NavDB.getStringValue, "sf_target")
-  if ok and saved and saved ~= "" then
-    local name, pos = saved:match("^(.-)|(::pos%b{})")
-    -- Already sitting at it (within 300 m): the trip is over — drop it
-    -- instead of putting it back over a new map waypoint (Toobs, 1119:
-    -- sat down 2 m from the last spot and his new map point was replaced).
-    local pp = pos and ParsePos(pos)
-    if pp and (pp - vec3(construct.getWorldPosition())):len() < 300 then
-      pcall(NavDB.setStringValue, "sf_target", "none")
-      system.print("[HELM] Already at "..(name or "the last target").." — old target dropped")
-      pos = nil
-    end
-    if pos and ParsePos(pos) then
-      local m = Msg; Msg = function() end   -- restore quietly
-      SetTarget(name, pos, ParseHdg(saved:sub(saved:find("::pos", 1, true) or 1)))
-      Msg = m
-      -- (one line, so a target that comes back can be traced — Toobs, 1120)
-      system.print("[HELM] Saved target restored: "..AP.name.." (Alt+2 clears)")
+SurveyThrust()
+UpdateRadar()   -- (radar widget at start: DU's world labels need it)
+if HideDUWidget then pcall(unit.hideWidget) end   -- the HUD's FLIGHT panel replaces it
+do local m = Msg; Msg = function() end; SetMode(StartMode); Msg = m end
+-- Everything else waits 0.5 s (tick "boot"): a lot at once right at
+-- sit-down can crash the game client (badgeAscendedGravity's fix in his
+-- own script; Toobs 1227). Brakes, hover and engine commands are set above.
+unit.setTimer("boot", 0.5)
+function Boot()
+  if NavDB then
+    local ok, saved = pcall(NavDB.getStringValue, "sf_target")
+    if ok and saved and saved ~= "" then
+      local name, pos = saved:match("^(.-)|(::pos%b{})")
+      -- Already sitting at it (within 300 m): the trip is over — drop it
+      -- instead of putting it back over a new map waypoint (Toobs, 1119:
+      -- sat down 2 m from the last spot and his new map point was replaced).
+      local pp = pos and ParsePos(pos)
+      if pp and (pp - vec3(construct.getWorldPosition())):len() < 300 then
+        pcall(NavDB.setStringValue, "sf_target", "none")
+        system.print("[HELM] Already at "..(name or "the last target").." — old target dropped")
+        pos = nil
+      end
+      if pos and ParsePos(pos) then
+        local m = Msg; Msg = function() end   -- restore quietly
+        SetTarget(name, pos, ParseHdg(saved:sub(saved:find("::pos", 1, true) or 1)))
+        Msg = m
+        -- (one line, so a target that comes back can be traced — Toobs, 1120)
+        system.print("[HELM] Saved target restored: "..AP.name.." (Alt+2 clears)")
+      end
     end
   end
-end
 
-system.showScreen(true)
-if HideDUWidget then pcall(unit.hideWidget) end   -- the HUD's FLIGHT panel replaces it
-if HideBuildHelper then pcall(system.showHelper, false) end   -- DU's top "BUILD HELPER" bar (restored in onStop)
-unit.setTimer("hud", 0.05)   -- 20 Hz so the attitude HUD moves smoothly
-unit.setTimer("nav", 0.5)
-system.print("[HELM] Helmsman v"..VERSION.." (build "..BUILD..")"..
-  "  |  atlas="..(Atlas and (AtlasName.." ("..#Bodies.." bodies)") or "MISSING")..
-  "  |  databank="..(NavDB and ({ hud = "Navigator HUD bank", main = "WRONG BANK",
-      mine = "OK (no Navigator yet)", blank = "OK (no Navigator yet)", other = "OK (other data)" })[BankKind(NavDB)] or "none")..
-  "  |  antigrav="..(antigrav and "OK" or "none")..
-  "  |  ground sensors="..#GroundEngines..
-  (#Telemeters > 0 and ("  |  telemeter="..(select(2, TeleDown()) > 0 and "pointing down" or "linked, not seen pointing down")) or "")..
-  "  |  radars="..#Radars..(#Switches > 0 and ("  |  switches="..#Switches) or "")..
-  "  |  warp="..(WarpDrive and "OK" or "none"))
-ScanFuelTanks()
-ScanLinkedTanks()
-ReadFuel()
-system.print(string.format("[HELM] %d fuel tanks read (no links needed) · talents %d/%d/%d/%d/%d%s", #FuelTankList,
-  TankH.atmo, TankH.space, TankH.rocket, FuelTankOptimization, ContainerOptimization,
-  (TankH.atmo + TankH.space + TankH.rocket + FuelTankOptimization + ContainerOptimization == 0 and #FuelTankList > 0)
-    and "  —  set yours with: fueltalents A S R O C" or ""))
-UpdateRadar()
-ReadWarp()
-if WarpDrive then pcall(function() WarpDrive.hideWidget() end) end   -- HUD shows warp instead
-if #GroundEngines == 0 then
-  system.print("[HELM] Tip: link a hover or vertical booster to the seat for fast landings")
-end
-PrintThrust()
-LandingReport()   -- landing speed this ship can stop from / warning if it can barely hold itself up
-do local m = Msg; Msg = function() end; SetMode(StartMode); Msg = m end
--- Already sitting at a surface target (landed there last time): don't
--- announce it as "restored" (Toobs). At = within 150 m of the down line
--- and below the point where the descent hands over to the landing.
-local atTarget = false
-if AP.target and AP.surfB and AP.descentR then
-  local dn = norm(AP.target - AP.surfB.c)
-  local off = vec3(construct.getWorldPosition()) - AP.surfB.c
-  atTarget = (off - dn * off:dot(dn)):len() < 150 and off:dot(dn) < AP.descentR + 50
-end
-Msg((AP.target and not atTarget) and ("Target restored: "..AP.name.."  —  Alt+1 to engage") or "Ready — paste a ::pos{} or type help")
-if NavKind == "main" then
-  Msg("That's Navigator's MAIN databank — link its navdatabank instead")
+  system.showScreen(true)
+  if HideBuildHelper then pcall(system.showHelper, false) end   -- DU's top "BUILD HELPER" bar (restored in onStop)
+  unit.setTimer("hud", 0.05)   -- 20 Hz so the attitude HUD moves smoothly
+  unit.setTimer("nav", 0.5)
+  system.print("[HELM] Helmsman v"..VERSION.." (build "..BUILD..")"..
+    "  |  atlas="..(Atlas and (AtlasName.." ("..#Bodies.." bodies)") or "MISSING")..
+    "  |  databank="..(NavDB and ({ hud = "Navigator HUD bank", main = "WRONG BANK",
+        mine = "OK (no Navigator yet)", blank = "OK (no Navigator yet)", other = "OK (other data)" })[BankKind(NavDB)] or "none")..
+    "  |  antigrav="..(antigrav and "OK" or "none")..
+    "  |  ground sensors="..#GroundEngines..
+    (#Telemeters > 0 and ("  |  telemeter="..(select(2, TeleDown()) > 0 and "pointing down" or "linked, not seen pointing down")) or "")..
+    "  |  radars="..#Radars..(#Switches > 0 and ("  |  switches="..#Switches) or "")..
+    "  |  warp="..(WarpDrive and "OK" or "none"))
+  ScanFuelTanks()
+  ScanLinkedTanks()
+  ReadFuel()
+  system.print(string.format("[HELM] %d fuel tanks read (no links needed) · talents %d/%d/%d/%d/%d%s", #FuelTankList,
+    TankH.atmo, TankH.space, TankH.rocket, FuelTankOptimization, ContainerOptimization,
+    (TankH.atmo + TankH.space + TankH.rocket + FuelTankOptimization + ContainerOptimization == 0 and #FuelTankList > 0)
+      and "  —  set yours with: fueltalents A S R O C" or ""))
+  ReadWarp()
+  if WarpDrive then pcall(function() WarpDrive.hideWidget() end) end   -- HUD shows warp instead
+  if #GroundEngines == 0 then
+    system.print("[HELM] Tip: link a hover or vertical booster to the seat for fast landings")
+  end
+  PrintThrust()
+  LandingReport()   -- landing speed this ship can stop from / warning if it can barely hold itself up
+  -- Already sitting at a surface target (landed there last time): don't
+  -- announce it as "restored" (Toobs). At = within 150 m of the down line
+  -- and below the point where the descent hands over to the landing.
+  local atTarget = false
+  if AP.target and AP.surfB and AP.descentR then
+    local dn = norm(AP.target - AP.surfB.c)
+    local off = vec3(construct.getWorldPosition()) - AP.surfB.c
+    atTarget = (off - dn * off:dot(dn)):len() < 150 and off:dot(dn) < AP.descentR + 50
+  end
+  Msg((AP.target and not atTarget) and ("Target restored: "..AP.name.."  —  Alt+1 to engage") or "Ready — paste a ::pos{} or type help")
+  if NavKind == "main" then
+    Msg("That's Navigator's MAIN databank — link its navdatabank instead")
+  end
 end
 
 --[[@

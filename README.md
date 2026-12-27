@@ -22,7 +22,7 @@ Helmsman works on its own. It's also the companion to **DU Starmap Navigator**: 
 
 ## Install
 
-Download the files from the **Releases** page: `Helmsman_v1.0.8.txt`, `Helmsman_v1.0.8.conf` and (optional) `Helmsman_ECU.conf`.
+Download the files from the **Releases** page: `Helmsman_v1.0.9.txt`, `Helmsman_v1.0.9.conf` and (optional) `Helmsman_ECU.conf`.
 
 ### Option A: paste
 1. Link the **core unit** to the seat, cockpit or remote controller. Any slot, any order: the script finds each element by what it is. Optionally also link:
@@ -31,20 +31,20 @@ Download the files from the **Releases** page: `Helmsman_v1.0.8.txt`, `Helmsman_
    - a **telemeter pointing straight down** (sees ~100 m: much faster landings onto unknown ground and water)
    - the **anti-grav generator**, **radar(s)**, the **warp drive**
    - any **manual switch** for cabin automation
-2. Open `Helmsman_v1.0.8.txt`, copy everything, then right-click the seat → *Advanced* → *Paste Lua configuration from clipboard*.
+2. Open `Helmsman_v1.0.9.txt`, copy everything, then right-click the seat → *Advanced* → *Paste Lua configuration from clipboard*.
 
 ### Option B: autoconfigure
-1. Copy `Helmsman_v1.0.8.conf` to `...\Dual Universe\Game\data\lua\autoconf\custom\`.
-2. Right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman v1.0.8**.
+1. Copy `Helmsman_v1.0.9.conf` to `...\Dual Universe\Game\data\lua\autoconf\custom\`.
+2. Right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman v1.0.9**.
    - **Linked automatically:** core, anti-grav generator, vertical boosters, hovers, telemeter, warp drive.
    - **Link by hand afterwards** (only the ones you use): the databank shared with Navigator, radar(s), manual switch(es). Fuel tanks need no links.
 
 ### Option C: servers with ScriptRepo (The Consortium)
-On a server running the ScriptRepo mod, `Helmsman_ScriptRepo_v1.0.8.txt` (paste) or `Helmsman_ScriptRepo_v1.0.8.conf` (autoconfigure) loads Helmsman and the server's atlas from the server, so updates arrive by themselves at your next login. Link the databank and radar(s) **before** running the autoconfigure. Details in the [guide](GUIDE.md#servers-with-scriptrepo-the-consortium).
+On a server running the ScriptRepo mod, `Helmsman_ScriptRepo_v1.0.9.txt` (paste) or `Helmsman_ScriptRepo_v1.0.9.conf` (autoconfigure) loads Helmsman and the server's atlas from the server, so updates arrive by themselves at your next login. Link the databank and radar(s) **before** running the autoconfigure. Details in the [guide](GUIDE.md#servers-with-scriptrepo-the-consortium).
 
 Either way, sit down and check the Lua console:
 
-`[HELM] Helmsman v1.0.8 (build …) | atlas=atlas (N bodies) | databank=Navigator HUD bank | antigrav=OK | ground sensors=1 | telemeter=pointing down | radars=1 | warp=OK`
+`[HELM] Helmsman v1.0.9 (build …) | atlas=atlas (N bodies) | databank=Navigator HUD bank | antigrav=OK | ground sensors=1 | telemeter=pointing down | radars=1 | warp=OK`
 
 Then type `help` in Lua chat for the commands.
 
@@ -77,6 +77,9 @@ While landed with the brake lock on, the movement keys are ignored, so a navigat
 Type `help` in Lua chat for every chat command. Common ones: `::pos{...}` (fly there), `ap` / `ap off`, `clear`, `target`, `speed N` (cruise cap, km/h), `tags` (engines, and the primary/secondary/tertiary tiers), `mass`, `fuel`, `radar`, `agg N`, `alt N` (hold N m above sea level), `hdg N`, `hudtheme NAME`, `hud bottom N`, `settings` (what's saved on the databank).
 
 ## Roadmap
+
+**New in v1.0.9:**
+- Faster, gentler start: sitting down only sets the brakes, hover and engines straight away; the HUD, the startup report and the fuel scan follow half a second later. Doing everything at once could sometimes crash the game at sit-down (seen with other big scripts too)
 
 **New in v1.0.8:**
 - Parts linked past slot 25 are found now. Some servers' seats have 30+ link slots (a radar-only slot34, for example), and a radar there was missed. ScriptRepo seats need the new loader pasted for this
