@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -134,14 +134,20 @@ local function addOnce(list, e, item)
   seen[e] = true
   list[#list+1] = item or e
 end
-for _, e in pairs({core, navdb, navdb_1, navdb_2, antigrav, antigrav_1,
+-- Link slots: big seats go past 25 (CG chairs: a radar-only slot34, Toobs 1227).
+SLOTS = {
+  slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8, slot9, slot10,
+  slot11, slot12, slot13, slot14, slot15, slot16, slot17, slot18, slot19, slot20,
+  slot21, slot22, slot23, slot24, slot25, slot26, slot27, slot28, slot29, slot30,
+  slot31, slot32, slot33, slot34, slot35, slot36, slot37, slot38, slot39, slot40,
+  slot41, slot42, slot43, slot44, slot45, slot46, slot47, slot48, slot49, slot50 }
+local scan = { core, navdb, navdb_1, navdb_2, antigrav, antigrav_1,
                    vBooster, vBooster_1, vBooster_2, vBooster_3, vBooster_4,
                    hover, hover_1, hover_2, hover_3, hover_4,
                    radar, radar_1, radar_2, warpdrive, warpdrive_1, switch, switch_1, switch_2,
-                   telemeter, telemeter_1, telemeter_2,
-                   slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8, slot9, slot10,
-                   slot11, slot12, slot13, slot14, slot15, slot16, slot17, slot18, slot19, slot20,
-                   slot21, slot22, slot23, slot24, slot25}) do
+                   telemeter, telemeter_1, telemeter_2 }
+for i = 1, 50 do scan[#scan+1] = SLOTS[i] end
+for _, e in pairs(scan) do
   local c = classOf(e)
   if c:find("core") then foundCore = foundCore or e
   elseif c:find("antigravity") then foundAgg = foundAgg or e
@@ -933,10 +939,8 @@ end
 LinkedTanks, FuelName = {}, {}
 function ScanLinkedTanks()
   LinkedTanks = {}
-  local S = { slot1, slot2, slot3, slot4, slot5, slot6, slot7, slot8, slot9, slot10,
-    slot11, slot12, slot13, slot14, slot15, slot16, slot17, slot18, slot19, slot20,
-    slot21, slot22, slot23, slot24, slot25 }
-  for i = 1, 25 do
+  local S = SLOTS
+  for i = 1, 50 do
     local e = S[i]
     local cl = classOf(e)
     if cl:find("fuelcontainer") and type(e.getContent) == "function" then
@@ -6225,16 +6229,9 @@ function OnInputText(text)
     end
   elseif lo == "links" then
     -- What the seat actually sees in each link slot (diagnostic)
-    local named = { slot1=slot1, slot2=slot2, slot3=slot3, slot4=slot4, slot5=slot5,
-      slot6=slot6, slot7=slot7, slot8=slot8, slot9=slot9, slot10=slot10,
-      slot11=slot11, slot12=slot12, slot13=slot13, slot14=slot14, slot15=slot15, slot16=slot16,
-      slot17=slot17, slot18=slot18, slot19=slot19, slot20=slot20, slot21=slot21, slot22=slot22,
-      slot23=slot23, slot24=slot24, slot25=slot25,
-      core=core, navdb=navdb, antigrav=antigrav, warpdrive=warpdrive, radar=radar, radar_1=radar_1 }
-    local order = { "core","navdb","antigrav","warpdrive","radar","radar_1",
-      "slot1","slot2","slot3","slot4","slot5","slot6","slot7","slot8","slot9","slot10",
-      "slot11","slot12","slot13","slot14","slot15","slot16","slot17","slot18","slot19","slot20",
-      "slot21","slot22","slot23","slot24","slot25" }
+    local named = { core=core, navdb=navdb, antigrav=antigrav, warpdrive=warpdrive, radar=radar, radar_1=radar_1 }
+    local order = { "core","navdb","antigrav","warpdrive","radar","radar_1" }
+    for i = 1, 50 do named["slot"..i] = SLOTS[i]; order[#order+1] = "slot"..i end
     local n = 0
     for _, k in ipairs(order) do
       local e = named[k]

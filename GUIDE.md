@@ -150,13 +150,14 @@ This is the same parameter and lookup as Navigator's `CustomAtlas`, so one atlas
 
 The Consortium runs ScriptRepo, a script library on the server. With it, Helmsman and the server's atlas come from the server instead of from files on your PC, so you never need to download a new version: updates arrive at your next login.
 
-- **Paste:** `Helmsman_ScriptRepo_v1.0.7.txt`, the same way as the normal paste. Link the parts as usual.
-- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.7.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
+- **Paste:** `Helmsman_ScriptRepo_v1.0.8.txt`, the same way as the normal paste. Link the parts as usual.
+- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.8.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
 - When you sit down: `Loading Helmsman from ScriptRepo (toobstube/helmsman)...`, then the usual startup line. Without an answer from the server it starts the copy it received at login and says so.
 - **Atlas:** `CustomAtlas` is `consortium/atlas`, the server's own atlas in ScriptRepo, kept up to date by the server: no atlas file needed. Set it to a file name or `atlas` to use a file instead.
 - Parameters work as usual in *Edit Lua Parameters*, and settings are kept on the databank.
 - If links or the radar act strangely after setting up a seat, log out and back in.
 - On a server without ScriptRepo the loader says so: use the normal paste there.
+- **New loader needed (v1.0.8):** seats set up with a loader older than v1.0.8 don't pass link slots past 25 to Helmsman, so a radar or other part linked there is missed. Paste or autoconfigure the v1.0.8 loader once on those seats.
 
 ## For ship builders (DRM)
 
@@ -178,7 +179,7 @@ Every physics tick it works out a **desired velocity**: toward the target, at th
 ## Building from source
 
 ```
-node build.js          # dist/Helmsman_v1.0.7.txt and .conf, comments stripped
+node build.js          # dist/Helmsman_v1.0.8.txt and .conf, comments stripped
 node build.js --full   # the same with all comments, for reading
 ```
 
