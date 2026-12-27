@@ -36,7 +36,7 @@ Brake at any time stops it; Alt+1 above the spot carries on down. AutoLand off: 
 
 **Heavy ships and air arrivals:** an air arrival needs engines and brakes strong enough to hold the ship's height at orbital speed and slow it down at the air top. A ship loaded past its safe mass (the `mass` command; the FLIGHT panel shows it red) may sink into the air too fast and take damage. When you engage the autopilot with an air arrival planned and the ship is over its safe mass, Helmsman warns you. Use `space` (or `arrival space` in chat for this trip) for heavy loads.
 
-**Trip done:** a landing within 300 m of the spot, or a stop at a target in space, clears the target ("Trip done — target cleared"), so sitting down again doesn't bring back a trip you've finished. A saved target you're already at when you sit down is dropped too, and so is a Navigator destination you're already at while landed.
+**Trip done:** a landing within 300 m of the spot, or a stop at a target in space, clears the target ("Trip done — target cleared"), so sitting down again doesn't bring back a trip you've finished. A saved target you're already at when you sit down is dropped too, and so is a Navigator destination you're already at while landed. Clearing navigation in Navigator also clears Helmsman's target (and stops the autopilot if it's flying), the same as Alt+2.
 
 ### Trips on the same planet
 When the destination is on the planet you're on (or flying over) and that planet has an atmosphere, `PlanetTrips` decides:
@@ -150,8 +150,8 @@ This is the same parameter and lookup as Navigator's `CustomAtlas`, so one atlas
 
 The Consortium runs ScriptRepo, a script library on the server. With it, Helmsman and the server's atlas come from the server instead of from files on your PC, so you never need to download a new version: updates arrive at your next login.
 
-- **Paste:** `Helmsman_ScriptRepo_v1.0.6.txt`, the same way as the normal paste. Link the parts as usual.
-- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.6.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
+- **Paste:** `Helmsman_ScriptRepo_v1.0.7.txt`, the same way as the normal paste. Link the parts as usual.
+- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.7.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
 - When you sit down: `Loading Helmsman from ScriptRepo (toobstube/helmsman)...`, then the usual startup line. Without an answer from the server it starts the copy it received at login and says so.
 - **Atlas:** `CustomAtlas` is `consortium/atlas`, the server's own atlas in ScriptRepo, kept up to date by the server: no atlas file needed. Set it to a file name or `atlas` to use a file instead.
 - Parameters work as usual in *Edit Lua Parameters*, and settings are kept on the databank.
@@ -166,7 +166,7 @@ Every setting is an export parameter, including the atlas, so owners can change 
 
 | Key | Written by | Meaning |
 |---|---|---|
-| `nav_ap_dest` | Navigator | `NAME\|::pos{...}`, optionally `\|hdg=N` on the end. Read, then cleared, by Helmsman |
+| `nav_ap_dest` | Navigator | `NAME\|::pos{...}`, optionally `\|hdg=N` on the end. Read, then cleared, by Helmsman. `clear` = Navigator cleared navigation: Helmsman drops its target too (like Alt+2) |
 | `nav_print` | Navigator | `NAME\|::pos{...}` from PRINT COORDS. Helmsman prints it to Lua chat and clears it |
 | `autofly` | Navigator | `1` = engage automatically on a new destination |
 | `sf_target` | Helmsman | Current target, restored when you sit back down; `none` once a trip is done or the target is cleared |
@@ -178,7 +178,7 @@ Every physics tick it works out a **desired velocity**: toward the target, at th
 ## Building from source
 
 ```
-node build.js          # dist/Helmsman_v1.0.6.txt and .conf, comments stripped
+node build.js          # dist/Helmsman_v1.0.7.txt and .conf, comments stripped
 node build.js --full   # the same with all comments, for reading
 ```
 

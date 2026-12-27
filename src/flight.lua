@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -5252,6 +5252,8 @@ function PollNavDB()
   local ok, raw = pcall(NavDB.getStringValue, "nav_ap_dest")
   if not ok or not raw or raw == "" then return end
   NavDB.setStringValue("nav_ap_dest", "")
+  -- Navigator's clear writes "clear": drop our copy too, like Alt+2 (Toobs 1226)
+  if raw == "clear" then if AP.target then ClearTarget("Navigator cleared — target cleared") end return end
   local name, pos = raw:match("^(.-)|(::pos%b{})")
   if not pos then pos = raw:match("::pos%b{}"); name = "Navigator" end
   if not pos then return end
