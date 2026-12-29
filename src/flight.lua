@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.10"
+VERSION = "1.0.11"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -2671,6 +2671,10 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- (final: "over it" only within 1 m — at 2.5 m it stopped pushing and
   -- coasted 0.3 m/s right across the mark to 4 m the other side, 1204-2028)
   local offAt = final and 1 or (hn and 2.5 or 2)
+  -- (engines only: side and forward engines slide it across, heading kept —
+  -- the 8 m no-turn rule left Toobs' AWP hovering 6 m off for good)
+  local eo = EngOnly()
+  if eo then onAt, offAt = 2, 1.6 end
   if offLen > onAt then D.steer = true elseif offLen < offAt then D.steer = false end
   if hv and noTiltNow and not D.steer then D.hdgHold = true end
   local excess = vH - vHdes
@@ -2773,7 +2777,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
     -- (parking heading set: no turning to face the spot — the belly tilt
     -- and brakes move it across; only if the tilt doesn't work does it
     -- turn for the spot, and faces the heading again once over it)
-    if hv and not noTiltNow then D.turning = false
+    if (hv and not noTiltNow) or eo then D.turning = false
     -- (held still because it isn't over the spot yet: turn for it from
     -- 2.5 m too — 4-8 m off with no tilt it could neither turn nor push,
     -- and sat there until the heading gave up after 60 s. Toobs, Starduster)
@@ -2800,7 +2804,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
       end
     end
   end
-  if hv and not (D.steer and noTiltNow) then
+  if hv and (eo or not (D.steer and noTiltNow)) then
     AP.angVel = AP.angVel + (-dn) * YawRate(yawH, -dn, 0.6, final and 0.25 or 0.15)
   end
   -- Down push (Toobs: "add up facing engines to help descend"): high up the
@@ -2822,6 +2826,8 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- weak low-speed brakes alone let Toobs' AWP hit the pad hard.
   if EngOnly() then vAcc = clamp(glen + (vDown - vmax) * 1.5, 0, UpEngN() / mmax(mass, 1)) end
   AP.vAccel = vAcc
+  AP.strafe = eo and D.steer and (vHdes - vH) or nil
+  if eo then accel = 0 end
   -- Turning in place at the bottom (to face the spot, or the heading once
   -- over it): full brakes — they don't stop rotation in DU, but they hold
   -- it where it is (Toobs, 1204). The heading itself is turned for all the
@@ -5625,8 +5631,9 @@ function FlightFlush()
   end
 
   if AP.active then
-    Nav:setEngineForceCommand('thrust analog longitudinal', fwd * AP.accel, keep, pr1, pr2, pr3, tol)
-    Nav:setEngineForceCommand('thrust analog lateral', vec3(), keep)
+    local sf = AP.descent and AP.strafe or vec3()
+    Nav:setEngineForceCommand('thrust analog longitudinal', fwd * AP.accel + sf, keep, pr1, pr2, pr3, tol)
+    Nav:setEngineForceCommand('thrust analog lateral', sf, keep)
     Nav:setEngineForceCommand('thrust analog vertical', up * (((AP.takeoff or AP.descent) and AP.vAccel) or 0), keep)
     -- (zero the group first, then the wings — same order as hand flying)
     if AP.takeoff and AP.wingLift then
@@ -5816,6 +5823,8 @@ local PAD_KEYS = { up = true, down = true, strafeleft = true, straferight = true
 local padSwallowed, padMsg = {}, false
 local function padLocked(a)
   if not (PAD_KEYS[a] and ParkBrake and HoverState == "landed" and OnGround and not AP.active) then return false end
+  -- (engines only: no G to take off with — Space releases the lock, Toobs)
+  if a == "up" and EngOnly() then ParkBrake = false return false end
   -- (W/S pitch in Flight mode — harmless on the ground, leave them alone)
   if (a == "forward" or a == "backward") and Mode ~= 2 then return false end
   return true
