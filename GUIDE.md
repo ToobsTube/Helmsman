@@ -53,6 +53,7 @@ When the destination is on the planet you're on (or flying over) and that planet
 - **Landing on water:** hovers see the water surface, but a ship can't settle on it. When a landing touches the water near sea level and keeps sinking, Helmsman switches to hover: the ship floats `HoverHeight` above the water with the brakes held. Press **G** to sink and land on the bottom. A spot saved under water skips the stop and sinks straight to it.
 - **Under water:** DU's own hover hold is switched off (under water it would push flat out for the surface). Both Flight and Maneuver mode hold the depth with whatever pushes up, engines, hovers or vertical boosters, asking each for just what's needed: Space/C go up and down, let go and it holds. With a telemeter, sinking is fast and slows near the bottom.
 - **G under water** rises to the surface under control and stops at `HoverHeight` above the water with the brakes held (C cancels the rise). If the HUD shows HOVER while you're under water, the first G lands (sinks) and the second rises.
+- **Ships with no hovers or vertical boosters** (engines only, like a work platform): the up-facing engines do the hover's job. Space lifts off and in Maneuver mode it holds its height when you let go; G while flying lands on the engines, as fast as a down telemeter lets it, and G on the ground just reminds you that Space lifts off. Fly them in **Maneuver mode** (set `StartMode` 2 for one that always starts there): Alt+1 then takes off straight from the ground, the engines hold the height at any speed and the climb stays level instead of nose-up, the descent faces the mark and pushes across with the forward engines instead of tilting, and the landing uses the engines too. A telemeter pointing down is strongly recommended.
 - **Alt+1 under water** (take-off to a target): rises to the surface the same way first, then takes off from there. Brake during the rise cancels the take-off.
 
 ## Flight modes
@@ -150,8 +151,8 @@ This is the same parameter and lookup as Navigator's `CustomAtlas`, so one atlas
 
 The Consortium runs ScriptRepo, a script library on the server. With it, Helmsman and the server's atlas come from the server instead of from files on your PC, so you never need to download a new version: updates arrive at your next login.
 
-- **Paste:** `Helmsman_ScriptRepo_v1.0.9.txt`, the same way as the normal paste. Link the parts as usual.
-- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.9.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
+- **Paste:** `Helmsman_ScriptRepo_v1.0.10.txt`, the same way as the normal paste. Link the parts as usual.
+- **Autoconfigure:** copy `Helmsman_ScriptRepo_v1.0.10.conf` to `...\autoconf\custom\`. **Link the databank and radar(s) to the seat first**, then right-click the seat → *Advanced* → *Run custom autoconfigure* → **Helmsman (ScriptRepo)**. It links the core, anti-grav generator, hovers, vertical boosters, telemeter and warp drive itself.
 - When you sit down: `Loading Helmsman from ScriptRepo (toobstube/helmsman)...`, then the usual startup line. Without an answer from the server it starts the copy it received at login and says so.
 - **Atlas:** `CustomAtlas` is `consortium/atlas`, the server's own atlas in ScriptRepo, kept up to date by the server: no atlas file needed. Set it to a file name or `atlas` to use a file instead.
 - Parameters work as usual in *Edit Lua Parameters*, and settings are kept on the databank.
@@ -179,7 +180,7 @@ Every physics tick it works out a **desired velocity**: toward the target, at th
 ## Building from source
 
 ```
-node build.js          # dist/Helmsman_v1.0.9.txt and .conf, comments stripped
+node build.js          # dist/Helmsman_v1.0.10.txt and .conf, comments stripped
 node build.js --full   # the same with all comments, for reading
 ```
 

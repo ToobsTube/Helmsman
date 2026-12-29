@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.9"
+VERSION = "1.0.10"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -66,7 +66,7 @@ DescentHeight    = 100   --export: AutoLand: the fast descent stops this many me
 GLandsDirect     = false --export: G while flying lands in one press. Off = G goes to hover first, then G again lands
 StartMode        = 1     --export: Mode when you sit down. 1 = Flight, 2 = Maneuver (Alt+4 switches)
 LandSpeed        = 0     --export: Fastest landing descent in km/h. 0 = automatic: as fast as the ship's brakes + hovers can still stop within what they can see (weight and cargo included), up to 500 km/h and never over the burn speed. A number = your own limit (the sit-down report says if the ship can't really stop from it). Without hovers/boosters, TouchdownSpeed below the highest terrain
-TouchdownSpeed   = 15    --export: Landing speed in km/h for the last 2 m before touchdown (and the whole landing if no hover/booster is linked). Higher = quicker but harder touchdown
+TouchdownSpeed   = 15    --export: Landing speed in km/h for the last 2 m before touchdown (and the whole landing if no hover, booster or down telemeter sees the ground). Higher = quicker but harder touchdown
 AtmoTankHandling     = 0   --export: Atmospheric fuel tank handling talent (0-5) of the tanks' owner: bigger tanks. Or "fueltalents A S R O C" in Lua chat; saved to the databank.
 SpaceTankHandling    = 0   --export: Space fuel tank handling talent (0-5)
 RocketTankHandling   = 0   --export: Rocket fuel tank handling talent (0-5)
@@ -564,7 +564,13 @@ end
 -- (cargo makes it land slower automatically).
 function LandSpare(glen, mass)
   local push = MaxBrakeN * 0.8 * clamp(BrakeK or 1, 0.3, 1) + ((Thrust and Thrust.G) or 0)
+  if EngOnly() then push = push + mmax(Thrust.U - Thrust.G, 0) * 0.7 end
   return push / mmax(mass, 1) - glen
+end
+-- No hovers / boosters to speak of (Toobs' AWP: engines only): a landing
+-- is flown on the up-facing engines instead.
+function EngOnly()
+  return Thrust and Thrust.weight > 1 and (Thrust.G or 0) < Thrust.weight * 0.1
 end
 -- LandSpeed 0 = automatic: the stopping maths below sets the speed, up to
 -- 500 km/h (a G press at 3 km diving at 1,100 km/h would be physically
@@ -645,7 +651,8 @@ function LandingReport(warnOnly)
   if warnOnly then return end
   local ls = tonumber(LandSpeed) or 0
   if #GroundEngines == 0 then
-    system.print("[HELM] Landing: no hovers / vertical boosters — fast only above the highest terrain, then "..
+    system.print("[HELM] Landing: no hovers / vertical boosters — fast only above the highest terrain"..
+      (#Telemeters > 0 and " or as far as the telemeter sees" or "")..", then "..
       string.format("%.0f km/h", TouchdownSpeed).." to touchdown")
     return
   end
@@ -666,8 +673,10 @@ local function landSpeedFor(d, glen, mass)
   local vMax = LandCap()
   local clear = ClearAboveTerrain()
   if #GroundEngines == 0 then
-    -- Can't see the ground: fast only while above the highest terrain.
-    if clear and clear > 0 then return clamp(VStopIn(aPlan, clear), LandRate, vMax) end
+    -- No hovers: fast while above the highest terrain, or as far as a
+    -- down telemeter can see.
+    local s = mmax(SightDown() or -1, clear or -1)
+    if s > 0 then return clamp(VStopIn(aPlan, s), LandRate, vMax) end
     return LandRate
   end
   if d < 0 then
@@ -746,7 +755,9 @@ function HoverTick(vel)
     local pos = vec3(construct.getWorldPosition())
     local Bw = NearestBody(pos)
     local depth = Bw and (Bw.atm or 0) > 0 and (Bw.r - (pos - Bw.c):len()) or -1
-    if depth > 3 then
+    -- (no hovers: the telemeter is the only ground reading, also for the
+    -- touchdown speed report)
+    if depth > 3 or #GroundEngines == 0 then
       local tD, tR = TeleDown()
       if tD >= 0 then gD = mmax(tD - TeleRest, 0) + (GroundRest or 0)
       elseif tR > 0 then
@@ -2651,6 +2662,9 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- turning to face the spot + engine pushes — treat it as "no tilt".
   -- (Toobs, Moon 1, 1125: 5 m off, "going down super slow and not over the
   -- point and not trying to push": no turn allowed inside 8 m, no tilt.)
+  -- (engines only: the up engines push the tilted ship AWAY from the
+  -- mark — face it and push with the forward engines instead, Toobs' AWP)
+  if EngOnly() then D.noTilt = true end
   local noTiltNow = D.noTilt or (unit.getAtmosphereDensity() or 0) < 0.1
   local hn = hv and noTiltNow
   local onAt = hn and (D.hdgHold and (final and 4 or 8) or (final and 3.5 or 5)) or (final and 2.5 or 5)
@@ -2804,6 +2818,9 @@ function APDescentStep(pos, vel, fwd, up, mass)
       Msg("Up-facing engines pushing the fall to speed")
     end
   end
+  -- Engines only (no hovers): the up engines hold the planned fall too —
+  -- weak low-speed brakes alone let Toobs' AWP hit the pad hard.
+  if EngOnly() then vAcc = clamp(glen + (vDown - vmax) * 1.5, 0, UpEngN() / mmax(mass, 1)) end
   AP.vAccel = vAcc
   -- Turning in place at the bottom (to face the spot, or the heading once
   -- over it): full brakes — they don't stop rotation in DU, but they hold
@@ -2910,7 +2927,12 @@ function StartTakeoff()
   local pos = vec3(construct.getWorldPosition())
   local vel = vec3(construct.getWorldVelocity())
   if MaxThrustN <= 0 then Msg("No forward engines that work here — can't take off") return false end
-  local landed = HoverState == "landed"
+  -- (engines only: "landed" is only the hover state — flying on Space with
+  -- no G it is still "landed"; Toobs' AWP at 328 m was refused)
+  local landed = HoverState == "landed" and (OnGround or not EngOnly())
+  -- (engines only, Maneuver mode: off the ground on the up engines — the
+  -- level climb lifts it, no hovers needed; Toobs' AWP)
+  if landed and EngOnly() and Mode == 2 then landed, ParkBrake, OnGround = false, false, false end
   if landed and #GroundEngines == 0 then
     Msg("Take-off needs hovers or vertical boosters to lift off — lift off by hand, then Alt+1")
     return false
@@ -3288,7 +3310,9 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
       -- (not while still sliding/moving away: it flipped SLOWING↔CLIMB
       -- every frame at 45 km/h going the wrong way — sim)
       T.phase = (r < (T.holdR or T.cruiseR) - 150 and s > 2000 and not T.fromAir) and "CLIMB" or "CRUISE"
-    elseif T.phase == "CLIMB" and (r >= (T.holdR or T.cruiseR) - 150 or vF >= vB - 5
+    -- (Maneuver mode: no nose-up climb — the cruise's up engines climb it
+    -- level; Toobs' AWP sank nose-up in the CLIMB)
+    elseif T.phase == "CLIMB" and (Mode == 2 or r >= (T.holdR or T.cruiseR) - 150 or vF >= vB - 5
         -- (the nose comes down at ~3°/s and we keep climbing meanwhile:
         -- a steep climb overshot the cruise height by 1.2-1.4 km in the
         -- sim — so level off that much sooner)
@@ -3440,12 +3464,16 @@ function APTakeoffStep(pos, vel, fwd, up, mass)
     -- (hovers / vertical boosters only reach ~15 m down — not up engines;
     -- Toobs' 'Up 193 MN' was all hover/VBoost and it still sank)
     local upA = UpEngN() / mmax(mass, 1)
-    local slowF = clamp((120 - vF) / 40, 0, 1)
+    local slowS = clamp((120 - vF) / 40, 0, 1)
+    -- AP started in Maneuver mode: the down-facing engines hold the height
+    -- at any speed, not only when slow (wingless ships, Toobs' AWP: level
+    -- flight over 250 km/h). Flight mode keeps the wings doing it.
+    local slowF = Mode == 2 and 1 or slowS
     local noUp = upA < glen * 0.9 and not T.aggHold
-    if slowF > 0 and not T.slowMsg and T.aggHold then
+    if slowS > 0 and not T.slowMsg and T.aggHold then
       T.slowMsg = true
       Msg("Slowing for "..(AP.name or "the spot").." — the AGG holding the height")
-    elseif slowF > 0 and not T.slowMsg then
+    elseif slowS > 0 and not T.slowMsg then
       T.slowMsg = true
       -- (has them, but too weak in this thin air: say so — Toobs' 2323 run
       -- said "no down-facing engines" on a ship that has them)
@@ -5424,6 +5452,7 @@ function FlightFlush()
   -- holds still (and carries its own weight with the up thrusters).
   local man = (Mode == 2) and not AP.active
   local manAcc, manIdle
+  local engLand = HoverState == "landing" and EngOnly()
   -- (kept across a mode switch under water: both modes hold the same depth)
   if (not man and not UnderwaterNow) or ParkHold or AP.active then ManHoldPos = nil end   -- after AP/park: hold the height you're at then
   -- Under water (below sea level on a planet with air): hovers read 0 there
@@ -5495,7 +5524,9 @@ function FlightFlush()
     manAcc = (wantV - vel) * 1.0 - g
     -- Landed (gear down, no G yet) and no input: stay quiet, same
     -- "no thrust until G" rule as Flight mode.
-    if manIdle and not HoverOn and not underwater then manAcc = vec3(); ManHoldPos = nil
+    -- (engines only: there's no hover to switch on, so in the air it holds
+    -- its height with no G — the AWP dropped back down when Space let go)
+    if manIdle and not HoverOn and not underwater and (OnGround or not EngOnly()) then manAcc = vec3(); ManHoldPos = nil
     elseif HoverOn and not underwater and upInput == 0 and Thrust and Thrust.G >= Thrust.weight
            and (HoverState == "landing" or GroundDist >= 0) then
       -- Only while the hovers/boosters can actually see the ground: above
@@ -5506,6 +5537,11 @@ function FlightFlush()
       -- altitude (that fight is another source of bounce).
       manAcc = manAcc - wv * manAcc:dot(wv)
       ManHoldPos = nil   -- leaving hover range later: hold THAT height, not an old one
+    elseif engLand and upInput == 0 then
+      -- engines only: they fly the landing's height (they held it before
+      -- and the landing never came down)
+      manAcc = manAcc - wv * manAcc:dot(wv) + LandAcc
+      ManHoldPos = nil
     end
   end
 
@@ -5560,7 +5596,7 @@ function FlightFlush()
   if AP.active then fB = mmax(fB, AP.brake) end
   fB = mmax(fB, LandBrake)
   if park then fB = mmax(fB, parkBrake) end
-  if man and manIdle and speed > 0.5 then fB = mmax(fB, clamp(speed / 10, 0, 1)) end
+  if man and manIdle and speed > 0.5 and not engLand then fB = mmax(fB, clamp(speed / 10, 0, 1)) end
   -- Burn-speed protection while HAND flying in atmosphere (Toobs: pushed
   -- the throttle expecting a limit and hit ~2,000 km/h in atmo). Engine
   -- push fades out from 95% to 100% of BurnCap (85% of DU's burn speed),
@@ -5669,6 +5705,8 @@ function FlightFlush()
         -- needed — a ship with no other upward thrust still holds; DU's own
         -- hover hold, which pushes flat out under water, stays off)
         Nav:setEngineForceCommand(vrtTags, -wvD * ((vWant - vUpNow) * 1.0) - gW, keep, 'airfoil', 'ground', '', tol)
+      elseif engLand then
+        Nav:setEngineForceCommand(vrtTags, LandAcc, keep, 'airfoil', 'ground', '', tol)
       else
         -- No vertical input: vertical THRUSTERS stay silent (otherwise DU
         -- uses them to float the ship against gravity). Order matters —
@@ -5704,7 +5742,7 @@ end
 -- free. Released by Alt+5 again or any movement input.
 ParkHold = nil   -- nil | { phase = "stop"|"hold", pos = vec3 }
 function ParkEngage()
-  if HoverState == "landed" then
+  if HoverState == "landed" and (OnGround or not EngOnly()) then
     ParkBrake = true
     Msg("Parked — landed, brakes held")
     return
@@ -5864,8 +5902,12 @@ function OnActionStart(a)
     WaterHold, WaterSink = nil, nil
     if ParkHold then ParkRelease(nil) end
     -- GLandsDirect: flying (not sitting on anything) → land in one press.
-    if GLandsDirect and HoverState == "landed" and not OnGround then
+    -- (engines only: there's no hover to switch on, so G while flying lands)
+    if (GLandsDirect or EngOnly()) and HoverState == "landed" and not OnGround then
       SetHover(false, true)
+    elseif EngOnly() and HoverState == "landed" then
+      Msg("No hovers to lift it — Space lifts off, G lands")
+      return
     else
       SetHover(HoverState ~= "hover")
     end
@@ -7080,6 +7122,8 @@ do
     SetHover(false)
     local gd = ReadGroundDist()
     if gd >= 0 and gd < 6 then GroundRest = gd end
+    local tD = TeleDown()
+    if tD >= 0 and tD < 15 then TeleRest = tD end
   else
     SetHover(true)
   end
@@ -7090,7 +7134,7 @@ UpdateRadar()   -- (radar widget at start: DU's world labels need it)
 if HideDUWidget then pcall(unit.hideWidget) end   -- the HUD's FLIGHT panel replaces it
 do local m = Msg; Msg = function() end; SetMode(StartMode); Msg = m end
 -- Everything else waits 0.5 s (tick "boot"): a lot at once right at
--- sit-down can crash the game client (badgeAscendedGravity's fix in his
+-- sit-down can crash the game client (AscendedGravity's fix in their
 -- own script; Toobs 1227). Brakes, hover and engine commands are set above.
 unit.setTimer("boot", 0.5)
 function Boot()
