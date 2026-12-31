@@ -22,7 +22,7 @@ event=onStart
 --  Every setting below is an export parameter, so on a DRM-protected
 --  seat owners can still change them via "Edit Lua Parameters".
 -- ════════════════════════════════════════════════════════════════════
-VERSION = "1.0.11"
+VERSION = "1.0.12"
 BUILD   = "dev"   -- stamped by build.js (date-time), shown on the HUD so you can tell which paste is running
 
 -- ── Server ────────────────────────────────────────────────────────
@@ -562,6 +562,13 @@ end
 -- Spare stopping power for a landing: brakes (as MEASURED on this ship's
 -- stops, BrakeK) + ground engines − gravity, per kg of CURRENT mass
 -- (cargo makes it land slower automatically).
+-- Weight the ship really flies with: DU's getMass leaves out players
+-- aboard (their nanopack!) and docked ships. Omega's ship, nearly empty
+-- with the load in his nanopack, failed a turn and overshot (Toobs 1231).
+function ShipMass()
+  local c = construct
+  return (c.getTotalMass or c.getMass)()
+end
 function LandSpare(glen, mass)
   local push = MaxBrakeN * 0.8 * clamp(BrakeK or 1, 0.3, 1) + ((Thrust and Thrust.G) or 0)
   if EngOnly() then push = push + mmax(Thrust.U - Thrust.G, 0) * 0.7 end
@@ -643,7 +650,7 @@ function LandingReport(warnOnly)
   if glen < 0.5 then return end
   RefreshShipStats()
   if not Thrust then SurveyThrust() end
-  local spare = LandSpare(glen, construct.getMass())
+  local spare = LandSpare(glen, ShipMass())
   if spare < 1.5 then
     system.print(string.format("[HELM] !! Landing: brakes + hovers barely hold it (%.1f m/s² spare) — land with care or lighten it", mmax(spare, 0)))
     return
@@ -775,7 +782,7 @@ function HoverTick(vel)
     landPeak = mmax(landPeak, vDown)
     if landPeak > 0.3 then landBounce = mmax(landBounce, -vDown) end
   end
-  local vSet = landSpeedFor(gD, glen, construct.getMass())
+  local vSet = landSpeedFor(gD, glen, ShipMass())
   if WaterCheck(vDown) then return end            -- touched water: hover on it
   LandVSet = vSet
   LandAcc = wv * ((vSet - vDown) * 2.0) - g
@@ -1122,7 +1129,7 @@ function UpdateThreats()
   local pos, vel = vec3(C.getWorldPosition()), vec3(C.getWorldVelocity())
   local v = vel:len()
   local t = now()
-  local brakeD = BrakeDist(v, BrakeAccel(C.getMass()) / BrakeSafety)
+  local brakeD = BrakeDist(v, BrakeAccel(ShipMass()) / BrakeSafety)
   local seen, stopBest = {}, nil
   -- Local "up" near a planet (for the climbing-over check below).
   local Bn = NearestBody(pos)
@@ -1610,7 +1617,7 @@ function SurveyThrust()
   T.U, T.D = along('thrust analog vertical fueled', construct.getOrientationUp())
   T.G = along('ground', construct.getOrientationUp())
   T.K = along('rocket_engine', construct.getOrientationForward())   -- rockets (on/off boost, B)
-  T.weight = construct.getMass() * vec3(core.getWorldGravity()):len()
+  T.weight = ShipMass() * vec3(core.getWorldGravity()):len()
   Thrust = T
   return T
 end
@@ -1656,7 +1663,7 @@ function SafeMass(gT)
     { "hovers", 0.5 * hA / g }, { "brakes", 0.5 * ((gT and BrakeSeenAtmo) or MaxBrakeN or 0) / g } }
   local low
   for _, e in ipairs(list) do if e[2] > 0 and (not low or e[2] < low[2]) then low = e end end
-  return low, list, C.getMass()
+  return low, list, ShipMass()
 end
 
 -- Rockets: on/off only, through DU's booster toggle (B does the same).
@@ -2177,9 +2184,9 @@ function APEngage(allowTakeoff)
   -- Over the safe mass with an air arrival planned: warn (a 437 t ship on
   -- 302 t safe sank into the air at 3,900 km/h — Toobs, 1205)
   local low = PlanetArrival == "air" and AP.surface and AP.surfB and (AP.surfB.atm or 0) > 0 and SafeMass((AP.surfB.gm or 0) > 0 and AP.surfB.gm / AP.surfB.r ^ 2 or nil)
-  if low and construct.getMass() > low[2] then
+  if low and ShipMass() > low[2] then
     Msg(string.format("!! %s over the %s safe mass (%s): air arrival may not be safe — arrival space is safer",
-      fmtT(construct.getMass()), fmtT(low[2]), low[1]))
+      fmtT(ShipMass()), fmtT(low[2]), low[1]))
   end
   return true
 end
@@ -2439,7 +2446,10 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- bit past it). Atmospheric brakes fade at low speed and lag, so the
   -- fast part plans to stop 40 m above it with 80% of the brakes, then the
   -- last 40 m close in proportion (10 m/s at 40 m, 1 m/s at 4 m).
-  if aggD then
+  -- (every planet with air, not just AGG arrivals: a brakes-only ship fell
+  -- 283 m/s at 1 km on a plan that ignored the fade and hit Toobs' pads;
+  -- with full brakes it then couldn't get under ~15 m/s — Toobs 1231)
+  if aggD or (B.atm or 0) > 0 then
     -- Atmospheric brakes fade below ~100 m/s (in proportion to speed), so
     -- with full brakes the fall settles at a FLOOR speed where they only
     -- match gravity (Toobs: full brakes by hand never got under ~50 km/h
@@ -2483,7 +2493,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
     -- Distance to slow from v to vEnd with fading brakes (numeric).
     local function slowDist(v)
       if v <= vEnd then return 0 end
-      local n, d = 16, 0
+      local n, d = 16, aggD and 0 or v   -- (+1 s of brake lag)
       local dv = (v - vEnd) / n
       for i = 0, n - 1 do
         local vm = vEnd + (i + 0.5) * dv
@@ -2496,7 +2506,7 @@ function APDescentStep(pos, vel, fwd, up, mass)
     -- (Toobs' way by hand: full brakes from well above, the fall settles
     -- at the floor speed, the AGG catches it. The last 200 m is full brakes,
     -- so the real — stronger — brakes get it down to their real floor.)
-    local room = goal - 200
+    local room = goal - (aggD and 200 or 0)
     if room <= 0 then
       vmax = 0                                           -- last 200 m: full brakes into the AGG
     else
@@ -2741,8 +2751,11 @@ function APDescentStep(pos, vel, fwd, up, mass)
     -- (Toobs, 1119: "it tilts a lot as it uses the brake when it is fairly
     -- close").
     -- (was 3° + 0.3°/m: better, "still tilted a little much" — 1119-2321)
-    local tMax = mmin(final and 8 or 20, 2 + offLen * 0.2)
-    if brake > 0.2 then tMax = tMax * 0.5 end
+    -- (the last few metres: not halved under the brakes, which at the
+    -- bottom are on just to hold the fall — 1.5° moved nothing, it sat
+    -- 4-6 m off from 160 m down. Toobs 1231)
+    local tMax = mmin(final and 8 or 20, 3 + offLen * 0.2)
+    if brake > 0.2 and not final then tMax = tMax * 0.5 end
     local tilt = clamp((e:len() - 0.3) * math.rad(3), 0, math.rad(tMax))
     local tdir = e / e:len()
     local uDes = upW * math.cos(tilt) - tdir * math.sin(tilt)   -- belly (−up) leans toward tdir
@@ -2834,10 +2847,10 @@ function APDescentStep(pos, vel, fwd, up, mass)
   -- way down, so bigger ships don't burn fuel hovering while they turn.
   if final and (D.turning or (hv and not hdgOk and not D.steer)) then brake = 1 end
   AP.brake, AP.accel, AP.phase = brake, accel, "DESCENT"
-  -- (airlog, bottom 200 m: is it sliding? — Toobs, 1204: "like it's slippery")
+  -- (airlog, bottom 3 km: is it sliding, how fast is it falling vs the plan? — Toobs, 1204 / 1231 crash at HQ)
   local cl = offLen > 0.1 and -vH:dot(off) / offLen or 0
-  AP.dLog = goal <= 200 and string.format("DOWN %s · %.1f m off · closing %.1f slide %.1f m/s · spot %+.0f° hdg %+.0f° · %s · push %.1f brake %.0f%% · spin %.0f°/s",
-    FormatDist(goal), offNow, cl, (vH + off * (cl / mmax(offLen, 0.1))):len(), math.deg(D.steer and D.yawE or 0), math.deg(yawH),
+  AP.dLog = goal <= 3000 and string.format("DOWN %s · fall %.0f/%.0f · %.1f m off · closing %.1f slide %.1f m/s · spot %+.0f° hdg %+.0f° · %s · push %.1f brake %.0f%% · spin %.0f°/s",
+    FormatDist(goal), vDown, vmax, offNow, cl, (vH + off * (cl / mmax(offLen, 0.1))):len(), math.deg(D.steer and D.yawE or 0), math.deg(yawH),
     D.steer and (D.turning and "TURN" or (D.noTilt or noTiltNow) and "push" or "tilt") or "over",
     accel, brake * 100, math.deg(vec3(construct.getWorldAngularVelocity()):dot(upW)))
   AP.alignErr = math.deg(mabs(pitchAng))
@@ -4989,7 +5002,7 @@ function PredictCorrect()
   end
   local C = construct
   local pos, vel = vec3(C.getWorldPosition()), vec3(C.getWorldVelocity())
-  local mass = C.getMass()
+  local mass = ShipMass()
   local T = AP.target
   local u, dist = norm(T - pos)
   -- Bodies that pull > 0.002 m/s² at the ship or the target.
@@ -5366,7 +5379,7 @@ function FlightFlush()
   local fR = clamp(rollInput  + devIn(0, system.getControlDeviceYawInput), -1, 1)
   local fY = clamp(yawInput   - devIn(2, system.getControlDeviceLeftRightInput), -1, 1)
 
-  if AP.active then APStep(vec3(C.getWorldPosition()), vel, fwd, up, C.getMass()) end
+  if AP.active then APStep(vec3(C.getWorldPosition()), vel, fwd, up, ShipMass()) end
 
   HoverTick(vel)
 
@@ -6117,7 +6130,7 @@ function AggCommand(arg)
       local r = raw(n); if r then bits[#bits+1] = r end
     end
     system.print(string.format("[HELM] AGG strength: %s · ship mass %.1f t",
-      #bits > 0 and table.concat(bits, " · ") or "DU gives no figures", construct.getMass() / 1000))
+      #bits > 0 and table.concat(bits, " · ") or "DU gives no figures", ShipMass() / 1000))
     system.print("[HELM] agg N sets the height (metres, "..AGG_MIN.." or more) · agg here holds where you are · agg on|off (or Alt+G)")
     return
   end
@@ -6696,7 +6709,7 @@ function DrawHUD()
   local C = construct
   local pos = vec3(C.getWorldPosition())
   local speed = vec3(C.getWorldVelocity()):len()
-  local mass = C.getMass()
+  local mass = ShipMass()
   local h = {}
   local function add(s) h[#h+1] = s end
   local function row(k, v) add('<div class="r"><span class="k">'..k..'</span><span class="v">'..v..'</span></div>') end
